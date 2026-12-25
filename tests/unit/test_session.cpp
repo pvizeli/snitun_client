@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1414,6 +1415,33 @@ TEST(calls_from_inside_on_close_and_on_channel) {
   h.flush();
   CHECK(!h.closed.contains(Harness::key(d)));
   CHECK(h.frames(peer::type_close).size() == 3);
+}
+
+TEST(producers_go_on_when_the_blocking_output_is_discarded) {
+  // Three channels the server paused hold all the output; a fourth is told to
+  // stop because of them. `how` is the way their output goes away.
+  for (const int how : {0, 1, 2}) {
+    snitun::SessionConfig config;
+    config.budgets.output_high = 512 * 1024;
+    config.budgets.output_low = 256 * 1024;
+    Harness h(1, config);
+    h.handshake();
+    const std::array<snitun::ChannelId, 3> holders{h.open(1), h.open(2), h.open(3)};
+    h.open(4);
+    for (unsigned n = 1; n <= 3; ++n) h.feed(h.server.pause(make_id(n)));
+    const Bytes chunk(200 * 1024);
+    for (const auto id : holders) h.session->write(id, chunk);
+    h.flush();
+    REQUIRE(h.has_log("writable 3 no"));
+    for (unsigned n = 0; n < 3; ++n) {
+      if (n < 2) CHECK(!h.has_log("writable 3 yes"));  // 400 KiB are still above the low mark
+      if (how == 0) h.feed(h.server.close(make_id(n + 1)));
+      if (how == 1) h.session->abort(holders[n]);
+      if (how == 2) h.session->close(holders[n], 1s, h.now);
+    }
+    if (how == 2) h.advance(1s);         // the drain time passes
+    CHECK(h.has_log("writable 3 yes"));  // without waiting for a batch
+  }
 }
 
 TEST(on_writable_waits_until_the_channel_is_accepted) {

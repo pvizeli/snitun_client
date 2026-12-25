@@ -101,7 +101,10 @@ class Session::Scope {
  public:
   explicit Scope(Session& session) noexcept : session_(session) { ++session_.depth_; }
   ~Scope() {
-    if (--session_.depth_ == 0 && session_.teardown_pending_) session_.teardown();
+    // The depth is held while settling, so a callback made there that calls
+    // into the session does not settle again.
+    if (session_.depth_ == 1) session_.settle();
+    --session_.depth_;
   }
   Scope(const Scope&) = delete;
   Scope& operator=(const Scope&) = delete;

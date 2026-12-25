@@ -81,6 +81,19 @@ void Session::fail(std::error_code ec) noexcept {
   teardown_pending_ = true;
 }
 
+// What the outermost call into the session does last.
+void Session::settle() {
+  // Queued output goes away in many places (a batch was written, a channel
+  // was closed or aborted, a drain time passed), so the block is lifted here,
+  // not in each of them. Otherwise producers would wait for a batch that is
+  // not due.
+  if (!ended_ && output_blocked_ && output_held_ < config_.budgets.output_low) {
+    output_blocked_ = false;
+    sync_all_writable();
+  }
+  if (teardown_pending_) teardown();
+}
+
 void Session::teardown() {
   teardown_pending_ = false;
   ended_channels_.clear();

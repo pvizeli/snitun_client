@@ -295,9 +295,6 @@ void Session::batch_written(TimePoint now) {
     channel.flight -= flight.size;
     if (channel.high && channel.queued <= config_.budgets.channel_output_low) channel.high = false;
   }
-  const bool unblocked = output_blocked_ && output_held_ < config_.budgets.output_low;
-  if (unblocked) output_blocked_ = false;
-
   ended_channels_.clear();
   for (const std::uint32_t index : flight_closes_) {
     Channel& channel = channels_[index];
@@ -314,13 +311,10 @@ void Session::batch_written(TimePoint now) {
   }
   ended_channels_.clear();
 
-  if (unblocked) {
-    sync_all_writable();
-  } else {
-    for (std::size_t i = 0; i < flight_.size() && !ended_; ++i) {
-      const Flight flight = flight_[i];
-      if (channels_[flight.index].generation == flight.generation) sync_writable(flight.index);
-    }
+  // A block on all output is lifted when this call returns; see settle().
+  for (std::size_t i = 0; i < flight_.size() && !ended_; ++i) {
+    const Flight flight = flight_[i];
+    if (channels_[flight.index].generation == flight.generation) sync_writable(flight.index);
   }
   flight_.clear();
 }

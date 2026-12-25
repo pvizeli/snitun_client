@@ -215,6 +215,7 @@ class Session {
   void want_control(std::uint32_t index);
 
   void fail(std::error_code ec) noexcept;
+  void settle();
   void teardown();
 
   SessionConfig config_;
