@@ -394,6 +394,23 @@ TEST(refusals_are_bounded) {
   CHECK(ended_with(h, errc::budget_exceeded));
 }
 
+TEST(token_buffer_stays_valid_until_the_batch_is_written) {
+  for (const bool eof : {false, true}) {
+    Harness h(1);
+    REQUIRE(!h.session->start(h.now + 30s));
+    const auto batch = h.session->next_batch(h.now);
+    REQUIRE(batch.size() == 1);
+    if (eof) {
+      h.session->transport_closed();
+    } else {
+      h.session->stop();
+    }
+    const auto* p = static_cast<const std::byte*>(batch[0].data);
+    CHECK(Bytes(p, p + batch[0].size) == harness::test_token());  // what a pending write reads
+    h.session->batch_written(h.now);
+  }
+}
+
 // --- strict parsing ------------------------------------------------------------
 
 TEST(undecodable_frames_end_the_connection) {

@@ -268,13 +268,13 @@ void Session::batch_written(TimePoint now) {
   for (const Flight& flight : flight_) {
     if (--flight.block->frames_in_flight == 0 && flight.block->detached) recycle(flight.block);
   }
+  if (handshake_ == Handshake::token_flight) credentials_.token.clear();
   if (ended_) {
     flight_.clear();
     return;
   }
 
   if (handshake_ == Handshake::token_flight) {
-    credentials_.token.clear();
     handshake_ = Handshake::wait;
     return;
   }

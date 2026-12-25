@@ -115,7 +115,8 @@ void Session::teardown() {
   control_.clear();
   refusals_.clear();
   pong_count_ = 0;
-  credentials_.token.clear();
+  // The driver's write may still read the token, like any other batch.
+  if (!(in_flight_ && handshake_ == Handshake::token_flight)) credentials_.token.clear();
   if (encryptor_ != nullptr) crypto_.cipher_free(crypto_.ctx, std::exchange(encryptor_, nullptr));
   if (decryptor_ != nullptr) crypto_.cipher_free(crypto_.ctx, std::exchange(decryptor_, nullptr));
   // Blocks of a batch in flight stay until `batch_written` or the destructor:
