@@ -1004,7 +1004,7 @@ TEST(consumer_stop_sends_pause_and_opposite_changes_cancel) {
 TEST(what_is_in_flight_after_a_pause_fits_the_default_budget) {
   // A peer that honours Pause had already sent this much when the Pause
   // reached it. 4 MiB, the earlier default, closed such channels.
-  CHECK(snitun::Budgets::default_input_limit == 64u * 1024 * 1024);
+  static_assert(snitun::Budgets::default_input_limit == 64u * 1024 * 1024);
   Harness h(1);
   h.handshake();
   const auto id = h.open(1);
@@ -2012,9 +2012,9 @@ TEST(secret_is_move_only_and_cleared) {
 
 TEST(the_version_header_and_the_build_agree) {
   CHECK(std::string(SNITUN_CLIENT_VERSION_STRING) == SNITUN_CLIENT_TEST_VERSION);
-  CHECK(SNITUN_CLIENT_VERSION_MAJOR == SNITUN_CLIENT_TEST_VERSION_MAJOR);
-  CHECK(SNITUN_CLIENT_VERSION_MINOR == SNITUN_CLIENT_TEST_VERSION_MINOR);
-  CHECK(SNITUN_CLIENT_VERSION_PATCH == SNITUN_CLIENT_TEST_VERSION_PATCH);
+  static_assert(SNITUN_CLIENT_VERSION_MAJOR == SNITUN_CLIENT_TEST_VERSION_MAJOR);
+  static_assert(SNITUN_CLIENT_VERSION_MINOR == SNITUN_CLIENT_TEST_VERSION_MINOR);
+  static_assert(SNITUN_CLIENT_VERSION_PATCH == SNITUN_CLIENT_TEST_VERSION_PATCH);
   CHECK(std::string(SNITUN_CLIENT_VERSION_STRING) == std::to_string(SNITUN_CLIENT_VERSION_MAJOR) + "." +
                                                          std::to_string(SNITUN_CLIENT_VERSION_MINOR) + "." +
                                                          std::to_string(SNITUN_CLIENT_VERSION_PATCH));
