@@ -3,6 +3,7 @@
 #include "internal.hpp"
 
 #include <array>
+#include <cassert>
 #include <cstring>
 #include <new>
 #include <utility>
@@ -194,6 +195,7 @@ bool Session::wants_write() const noexcept {
 }
 
 std::span<const ConstBuffer> Session::next_batch(TimePoint now) {
+  assert(depth_ == 0);  // not from a callback
   Scope scope(*this);
   if (ended_ || in_flight_) return {};
   buffers_.clear();
@@ -305,6 +307,7 @@ std::span<const ConstBuffer> Session::next_batch(TimePoint now) {
 }
 
 void Session::batch_written(TimePoint now) {
+  assert(depth_ == 0);  // not from a callback
   Scope scope(*this);
   if (!in_flight_) return;
   in_flight_ = false;

@@ -2,6 +2,7 @@
 // What arrives: the challenge, frame headers and payload.
 #include "internal.hpp"
 
+#include <cassert>
 #include <cstring>
 
 namespace snitun {
@@ -13,6 +14,7 @@ bool Session::decrypt(std::byte* data, std::size_t size) {
 }
 
 void Session::feed(std::span<std::byte> data, TimePoint now) {
+  assert(depth_ == 0);  // not from a callback
   Scope scope(*this);
   std::byte* p = data.data();
   std::byte* const end = p + data.size();

@@ -17,7 +17,10 @@
 namespace snitun {
 
 struct SessionConfig {
-  std::size_t max_channels = 1024;  ///< open and closing channels together
+  /// Open and closing channels together; 1 to 1,048,576. The session takes its
+  /// bookkeeping for all of them when it is constructed (about 200 KiB for
+  /// 1024).
+  std::size_t max_channels = 1024;
   Budgets budgets;
 };
 
@@ -70,9 +73,16 @@ class Session {
   /// Checks what can be checked without the server: token prefix and size, key
   /// and IV size, protocol version.
   static std::error_code validate(const Credentials& credentials) noexcept;
+  /// `std::errc::invalid_argument` unless `max_channels` is in its range, each
+  /// low-water mark is below its high-water mark, and
+  /// `channel_output_high <= channel_output_limit`.
+  static std::error_code validate(const SessionConfig& config) noexcept;
+
+  /// The most buffers a batch has.
+  static constexpr std::size_t max_batch_buffers = 64;
 
   /// Begins the handshake, which must complete by `deadline`. Fails without
-  /// any callback if the credentials are unusable.
+  /// any callback if the credentials or the configuration are unusable.
   std::error_code start(TimePoint deadline);
 
   // --- transport input ---
@@ -133,7 +143,8 @@ class Session {
   /// what the consumer has to hold.
   void want_data(ChannelId id, bool wanted);
   /// Takes no more writes, sends what is queued, then closes the channel. What
-  /// is still queued after `drain` is discarded.
+  /// is still queued after `drain` is discarded. `drain` is used as
+  /// `deadline_after` says.
   void close(ChannelId id, std::chrono::milliseconds drain, TimePoint now);
   /// Discards what is queued and closes the channel.
   void abort(ChannelId id);

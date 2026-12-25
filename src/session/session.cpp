@@ -2,6 +2,7 @@
 // Construction, the handshake's start, the end of the session, and time.
 #include "internal.hpp"
 
+#include <cassert>
 #include <cstring>
 #include <utility>
 
@@ -25,11 +26,14 @@ Session::Session(const SessionConfig& config, Credentials credentials, const Cry
   if (config_.budgets.input_limit == 0) config_.budgets.input_limit = input_default;
 
   headers_.resize(max_batch_headers * header_size);
-  buffers_.reserve(max_batch_buffers);
-  flight_.reserve(max_batch_buffers / 2);
+  buffers_.reserve(Session::max_batch_buffers);
+  flight_.reserve(Session::max_batch_buffers / 2);
+  // start() refuses an unusable configuration; nothing is sized by it here.
+  if (validate(config_)) return;
+
   // Everything whose size follows from `max_channels` is taken here, so that
   // no later call has to allocate for it.
-  const std::size_t slots = std::max<std::size_t>(config_.max_channels, 1);
+  const std::size_t slots = config_.max_channels;
   channels_.reserve(slots);
   free_slots_.reserve(slots);
   ended_channels_.reserve(slots);
@@ -66,8 +70,18 @@ std::error_code Session::validate(const Credentials& credentials) noexcept {
   return {};
 }
 
+std::error_code Session::validate(const SessionConfig& config) noexcept {
+  const Budgets& budgets = config.budgets;
+  const bool usable = config.max_channels >= 1 && config.max_channels <= max_channels_limit &&
+                      budgets.channel_output_low < budgets.channel_output_high &&
+                      budgets.channel_output_high <= budgets.channel_output_limit &&
+                      budgets.output_low < budgets.output_high;
+  return usable ? std::error_code{} : std::make_error_code(std::errc::invalid_argument);
+}
+
 std::error_code Session::start(TimePoint deadline) {
   if (handshake_ != Handshake::idle || ended_) return errc::stopped;
+  if (const std::error_code ec = validate(config_)) return ec;
   if (const std::error_code ec = validate(credentials_)) return ec;
 
   const std::byte* key = credentials_.aes_key.bytes().data();
@@ -151,6 +165,7 @@ void Session::stop() {
 }
 
 void Session::transport_closed() {
+  assert(depth_ == 0);  // not from a callback
   Scope scope(*this);
   fail(established_ ? errc::connection_lost : errc::handshake_closed);
 }
@@ -176,6 +191,7 @@ std::optional<TimePoint> Session::next_deadline() const noexcept {
 }
 
 void Session::on_time(TimePoint now) {
+  assert(depth_ == 0);  // not from a callback
   Scope scope(*this);
   if (ended_ || handshake_ == Handshake::idle) return;
   if (!established_) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -12,6 +13,13 @@ namespace snitun {
 
 using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
+
+/// `now + wait` for a timeout a caller configured. A negative wait counts as
+/// none and one above a year as a year, so that no value overflows the clock.
+inline TimePoint deadline_after(TimePoint now, std::chrono::milliseconds wait) noexcept {
+  constexpr std::chrono::milliseconds longest = std::chrono::hours(24 * 365);
+  return now + std::clamp(wait, std::chrono::milliseconds::zero(), longest);
+}
 
 /// Bytes that are wiped when the object is destroyed, cleared or moved from.
 /// Move-only, so a secret is never duplicated by accident.
@@ -100,7 +108,8 @@ struct Stats {
   std::uint64_t bytes_sent = 0;      ///< channel payload written to the transport
 };
 
-/// One piece of a gather write. Layout matches `struct iovec`.
+/// One piece of a gather write. A driver copies these into the buffer type of
+/// its transport (`iovec`, `WSABUF`, `asio::const_buffer`).
 struct ConstBuffer {
   const void* data = nullptr;
   std::size_t size = 0;

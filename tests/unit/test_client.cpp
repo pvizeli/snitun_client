@@ -834,6 +834,28 @@ TEST(exception_from_a_callback_terminates) {
   }));
 }
 
+TEST(very_long_timeouts_do_not_overflow) {
+  Fixture f(1, [](snitun::Options& options) {
+    options.connect_timeout = std::chrono::milliseconds::max();
+    options.drain_timeout = std::chrono::milliseconds::max();
+  });
+  f.establish();
+  Echo& echo = f.open(1);
+  echo.channel.write(Bytes(10));
+  echo.channel.close();
+  REQUIRE(run_until(f.io, [&] { return echo.closed.has_value(); }));
+  CHECK(!*echo.closed);
+}
+
+TEST(unusable_options_are_refused_by_connect) {
+  Fixture f(1, [](snitun::Options& options) { options.budgets.output_low = options.budgets.output_high; });
+  f.connect();
+  REQUIRE(run_until(f.io, [&] { return f.events.connected.has_value(); }));
+  CHECK(*f.events.connected == std::errc::invalid_argument);
+  CHECK(f.server.connections.empty());
+  CHECK(!f.client->connected());
+}
+
 // --- writing a batch -----------------------------------------------------------
 
 namespace {

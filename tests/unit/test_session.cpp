@@ -1688,6 +1688,40 @@ TEST(overhead_of_owned_pieces_is_given_back_when_they_are_written) {
   CHECK(!h.has_log("writable 0 no"));  // output_high (32 MiB) would be long reached
 }
 
+TEST(very_long_drain_time_does_not_overflow) {
+  Harness h(1);
+  h.handshake();
+  const auto id = h.open(1);
+  h.feed(h.server.pause(make_id(1)));
+  h.session->write(id, peer::pattern(10));
+  h.session->close(id, std::chrono::milliseconds::max(), h.now);
+  CHECK(h.session->next_deadline() == h.now + 50s);  // the ping; the drain time is a year away
+  CHECK(snitun::deadline_after(h.now, std::chrono::milliseconds::max()) == h.now + std::chrono::hours(24 * 365));
+  CHECK(snitun::deadline_after(h.now, std::chrono::milliseconds::min()) == h.now);
+  CHECK(snitun::deadline_after(h.now, 5s) == h.now + 5s);
+}
+
+TEST(unusable_configuration_is_refused_by_start) {
+  const auto refused = [](const auto& change) {
+    snitun::SessionConfig config;
+    change(config);
+    Harness h(1, config);
+    const std::error_code ec = h.session->start(h.now + 30s);
+    CHECK(snitun::Session::validate(config) == ec);
+    CHECK(h.session->wants_write() == !ec);
+    return ec == std::errc::invalid_argument;
+  };
+  CHECK(!refused([](snitun::SessionConfig&) {}));
+  CHECK(refused([](snitun::SessionConfig& c) { c.max_channels = 0; }));
+  CHECK(refused([](snitun::SessionConfig& c) { c.max_channels = static_cast<std::size_t>(-1); }));
+  CHECK(!refused([](snitun::SessionConfig& c) { c.max_channels = 1; }));
+  CHECK(refused([](snitun::SessionConfig& c) { c.budgets.channel_output_low = c.budgets.channel_output_high; }));
+  CHECK(refused([](snitun::SessionConfig& c) { c.budgets.channel_output_high = 0; }));
+  CHECK(refused([](snitun::SessionConfig& c) { c.budgets.channel_output_limit = c.budgets.channel_output_high - 1; }));
+  CHECK(refused([](snitun::SessionConfig& c) { c.budgets.output_low = c.budgets.output_high; }));
+  CHECK(!refused([](snitun::SessionConfig& c) { c.budgets.channel_output_limit = c.budgets.channel_output_high; }));
+}
+
 TEST(on_writable_waits_until_the_channel_is_accepted) {
   Harness h(1, small_budgets());
   h.handshake();

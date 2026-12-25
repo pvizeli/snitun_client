@@ -24,6 +24,7 @@ inline constexpr std::uint8_t type_ping = 0x08;
 inline constexpr std::uint8_t type_pause = 0x16;
 inline constexpr std::uint8_t type_resume = 0x32;
 
+inline constexpr std::size_t max_channels_limit = 1024 * 1024;
 inline constexpr std::size_t max_token_size = 2048;
 inline constexpr std::uint32_t max_inbound_payload = 4 * 1024 * 1024;
 inline constexpr std::size_t large_block = 64 * 1024;
@@ -36,14 +37,13 @@ inline constexpr std::size_t max_free_bytes = 4 * 1024 * 1024;
 inline constexpr std::size_t max_free_carriers = 1024;
 inline constexpr std::size_t max_frame = 64 * 1024;
 inline constexpr std::size_t max_batch_bytes = 256 * 1024;
-inline constexpr std::size_t max_batch_buffers = 64;
 inline constexpr std::size_t max_batch_control = 64;
 inline constexpr std::size_t max_pongs = 16;
 inline constexpr std::size_t max_refusals = 1024;
 // One ping, the pongs, every refusal, the control frames and a header per
 // data frame.
 inline constexpr std::size_t max_batch_headers =
-    1 + max_pongs + max_refusals + max_batch_control + max_batch_buffers / 2;
+    1 + max_pongs + max_refusals + max_batch_control + Session::max_batch_buffers / 2;
 
 inline constexpr std::chrono::seconds ping_interval{50};
 inline constexpr std::chrono::seconds ping_timeout{90};

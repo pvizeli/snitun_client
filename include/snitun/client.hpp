@@ -23,10 +23,12 @@ namespace snitun {
 struct Options {
   std::string host;
   std::uint16_t port = 443;
-  /// Resolve, connect and handshake together.
+  /// Resolve, connect and handshake together. Both timeouts are used as
+  /// `deadline_after` says: at most a year.
   std::chrono::milliseconds connect_timeout{30'000};
   /// How long `Channel::close()` may take to send what is queued.
   std::chrono::milliseconds drain_timeout{30'000};
+  /// These two are checked by `connect()`; see `Session::validate`.
   std::size_t max_channels = 1024;
   Budgets budgets;
 };
@@ -119,7 +121,8 @@ class Client {
   /// with an empty code when the tunnel is up, otherwise with the reason.
   /// While an attempt or a connection exists, another `connect()` fails with
   /// `std::errc::operation_in_progress` or `std::errc::already_connected` and
-  /// changes nothing.
+  /// changes nothing. Unusable `Options::max_channels` or `Options::budgets`
+  /// fail with `std::errc::invalid_argument`.
   void connect(Credentials credentials, std::function<void(std::error_code)> done);
   /// Ends the attempt (`done` gets `errc::stopped`) or the connection
   /// (`on_disconnect` gets it; every channel gets `on_close` first). Output

@@ -21,7 +21,6 @@ namespace detail {
 namespace {
 
 constexpr std::size_t read_buffer_size = 256 * 1024;
-constexpr std::size_t max_write_buffers = 64;
 
 }  // namespace
 
@@ -63,7 +62,7 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
 
   void start(Credentials given) {
     credentials = std::move(given);
-    connect_deadline = Clock::now() + impl->options.connect_timeout;
+    connect_deadline = deadline_after(Clock::now(), impl->options.connect_timeout);
     arm();
     resolver.async_resolve(
         impl->options.host, std::to_string(impl->options.port),
@@ -123,10 +122,14 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
 
   void flush() {
     if (writing || session == nullptr || !session->wants_write()) return;
-    const auto batch = session->next_batch(Clock::now());
-    if (batch.empty()) return;
     std::size_t count = 0;
-    for (const ConstBuffer& buffer : batch) write_buffers[count++] = asio::const_buffer(buffer.data, buffer.size);
+    {
+      Call call(*this);  // a failing crypto provider ends the session in here
+      for (const ConstBuffer& buffer : session->next_batch(Clock::now())) {
+        write_buffers[count++] = asio::const_buffer(buffer.data, buffer.size);
+      }
+    }
+    if (count == 0 || finished) return;
     writing = true;
     write_batch(socket, write_buffers.data(), write_buffers.data() + count,
                 [self = shared_from_this()](std::error_code ec) {
@@ -247,6 +250,21 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
 
   void on_end(std::error_code ec) noexcept override { finish(ec); }
 
+  // Calls `use(session)` for a channel of the connection that is still up and
+  // writes what that produced. False if the channel's connection is gone.
+  template <typename Use>
+  static bool with_session(const Channel& channel, Use use) {
+    Attempt* attempt = channel.impl_ != nullptr ? channel.impl_->live(channel.attempt_) : nullptr;
+    if (attempt == nullptr) return false;
+    bool result;
+    {
+      Call call(*attempt);
+      result = use(*attempt->session, channel.id_);
+    }
+    attempt->pump();
+    return result;
+  }
+
   std::shared_ptr<ClientImpl> impl;
   const std::uint64_t id;
   asio::ip::tcp::resolver resolver;
@@ -257,7 +275,7 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
   std::optional<TimePoint> armed;
   std::unique_ptr<Session> session;
   std::unique_ptr<std::byte[]> read_buffer;
-  std::array<asio::const_buffer, max_write_buffers> write_buffers;
+  std::array<asio::const_buffer, Session::max_batch_buffers> write_buffers;
   std::vector<std::shared_ptr<ChannelHandler>> handlers;
   unsigned depth = 0;
   bool finished = false;
@@ -288,60 +306,39 @@ asio::ip::address Channel::remote_address() const {
 }
 
 bool Channel::write(std::span<const std::byte> data) {
-  Attempt* attempt = impl_ != nullptr ? impl_->live(attempt_) : nullptr;
-  if (attempt == nullptr) return false;
-  bool taken;
-  {
-    Attempt::Call call(*attempt);
-    taken = attempt->session->write(id_, data);
-  }
-  attempt->pump();
-  return taken;
+  return Attempt::with_session(*this, [&](Session& session, ChannelId id) { return session.write(id, data); });
 }
 
 bool Channel::write_owned(OwnedBuffer buffer) {
-  Attempt* attempt = impl_ != nullptr ? impl_->live(attempt_) : nullptr;
-  if (attempt == nullptr) {
-    if (buffer.release != nullptr) buffer.release(buffer.owner);
-    return false;
-  }
-  bool taken;
-  {
-    Attempt::Call call(*attempt);
-    taken = attempt->session->write_owned(id_, buffer);
-  }
-  attempt->pump();
+  bool reached = false;
+  const bool taken = Attempt::with_session(*this, [&](Session& session, ChannelId id) {
+    reached = true;
+    return session.write_owned(id, buffer);
+  });
+  // Nobody took the buffer if the connection is gone.
+  if (!reached && buffer.release != nullptr) buffer.release(buffer.owner);
   return taken;
 }
 
 void Channel::want_data(bool wanted) {
-  Attempt* attempt = impl_ != nullptr ? impl_->live(attempt_) : nullptr;
-  if (attempt == nullptr) return;
-  {
-    Attempt::Call call(*attempt);
-    attempt->session->want_data(id_, wanted);
-  }
-  attempt->pump();
+  Attempt::with_session(*this, [&](Session& session, ChannelId id) {
+    session.want_data(id, wanted);
+    return true;
+  });
 }
 
 void Channel::close() {
-  Attempt* attempt = impl_ != nullptr ? impl_->live(attempt_) : nullptr;
-  if (attempt == nullptr) return;
-  {
-    Attempt::Call call(*attempt);
-    attempt->session->close(id_, impl_->options.drain_timeout, Clock::now());
-  }
-  attempt->pump();
+  Attempt::with_session(*this, [&](Session& session, ChannelId id) {
+    session.close(id, impl_->options.drain_timeout, Clock::now());
+    return true;
+  });
 }
 
 void Channel::abort() {
-  Attempt* attempt = impl_ != nullptr ? impl_->live(attempt_) : nullptr;
-  if (attempt == nullptr) return;
-  {
-    Attempt::Call call(*attempt);
-    attempt->session->abort(id_);
-  }
-  attempt->pump();
+  Attempt::with_session(*this, [&](Session& session, ChannelId id) {
+    session.abort(id);
+    return true;
+  });
 }
 
 // --- Client ------------------------------------------------------------------
@@ -372,7 +369,11 @@ void Client::connect(Credentials credentials, std::function<void(std::error_code
     refused = std::make_error_code(impl_->current->connected ? std::errc::already_connected
                                                              : std::errc::operation_in_progress);
   } else {
-    refused = Session::validate(credentials);
+    SessionConfig config;
+    config.max_channels = impl_->options.max_channels;
+    config.budgets = impl_->options.budgets;
+    refused = Session::validate(config);
+    if (!refused) refused = Session::validate(credentials);
   }
   if (refused) {
     // Not from inside connect(), and not after the client is gone.
