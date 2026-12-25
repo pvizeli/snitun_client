@@ -102,7 +102,7 @@ Outcome replay(unsigned version, const Script& script, NextSize next_size) {
   h.session->set_access_list(snitun::AccessList{snitun::AccessList::Action::block, {ten}});
   h.data_hook = [&](snitun::ChannelId id, std::span<const std::byte> data) { CHECK(h.session->write(id, data)); };
 
-  REQUIRE(!h.session->start(h.now, h.now + 30s));
+  REQUIRE(!h.session->start(h.now + 30s));
   h.take();
   h.session->batch_written(h.now);
   bool answered = false;

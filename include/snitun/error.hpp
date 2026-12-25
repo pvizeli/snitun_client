@@ -18,10 +18,9 @@ enum class errc {
   ping_timeout,          ///< no pong, or no write progress, for 90 s
   protocol_error,        ///< the server sent something the protocol forbids
   stopped,               ///< ended by the local side
-  channel_overflow,      ///< the peer ignored a pause on one channel
+  channel_overflow,      ///< too much data arrived after the consumer said stop
   channel_output_limit,  ///< the producer ignored `on_writable(false)`
-  channel_refused,       ///< reserved for drivers that refuse a channel
-  budget_exceeded,       ///< a connection-wide memory bound was reached
+  budget_exceeded,       ///< the same over all channels, or too many refusals
   crypto_failed,         ///< the crypto provider reported an error
 };
 

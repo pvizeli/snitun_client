@@ -5,7 +5,8 @@
 //   snitun_forward <credentials-file> <server-host> <server-port> <target-host> <target-port>
 //
 // The credentials file holds one `name=value` per line: token, aes_key (hex),
-// aes_iv (hex), protocol_version, and optionally throttling. It prints
+// aes_iv (hex), protocol_version, and optionally channel_input_limit (bytes,
+// for tests that need a small budget). It prints
 // "connected" when the tunnel is up, "channel <caller address>" for every
 // channel and "disconnected: <reason>" when the tunnel ends.
 #include <csignal>
@@ -133,7 +134,7 @@ bool from_hex(const std::string& hex, std::vector<std::byte>& out) {
   return true;
 }
 
-bool read_credentials(const char* path, snitun::Credentials& credentials) {
+bool read_credentials(const char* path, snitun::Credentials& credentials, snitun::Budgets& budgets) {
   std::ifstream file(path);
   if (!file) return false;
   std::map<std::string, std::string> values;
@@ -150,7 +151,9 @@ bool read_credentials(const char* path, snitun::Credentials& credentials) {
   credentials.aes_key = snitun::Secret(key);
   credentials.aes_iv = snitun::Secret(iv);
   credentials.protocol_version = static_cast<unsigned>(std::atoi(values["protocol_version"].c_str()));
-  credentials.throttling = static_cast<unsigned>(std::atoi(values["throttling"].c_str()));
+  if (values.contains("channel_input_limit")) {
+    budgets.channel_input_limit = static_cast<std::size_t>(std::atoll(values["channel_input_limit"].c_str()));
+  }
   return true;
 }
 
@@ -163,7 +166,8 @@ int main(int argc, char** argv) {
     return 2;
   }
   snitun::Credentials credentials;
-  if (!read_credentials(argv[1], credentials)) {
+  snitun::Options options;
+  if (!read_credentials(argv[1], credentials, options.budgets)) {
     std::fprintf(stderr, "cannot read credentials from %s\n", argv[1]);
     return 2;
   }
@@ -177,7 +181,6 @@ int main(int argc, char** argv) {
   }
   const tcp::endpoint target(target_address, static_cast<std::uint16_t>(std::atoi(argv[5])));
 
-  snitun::Options options;
   options.host = argv[2];
   options.port = static_cast<std::uint16_t>(std::atoi(argv[3]));
   snitun::Client client(io.get_executor(), options);

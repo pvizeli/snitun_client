@@ -102,7 +102,7 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
     config.budgets = impl->options.budgets;
     session = std::make_unique<Session>(config, std::move(credentials), evp_crypto(), *this);
     session->set_access_list(impl->access);
-    if (const std::error_code ec = session->start(Clock::now(), connect_deadline)) return finish(ec);
+    if (const std::error_code ec = session->start(connect_deadline)) return finish(ec);
     read_buffer.reset(new std::byte[read_buffer_size]);
     read();
     pump();
@@ -304,6 +304,21 @@ bool Channel::write(std::span<const std::byte> data) {
   return taken;
 }
 
+bool Channel::write_owned(OwnedBuffer buffer) {
+  Attempt* attempt = impl_ != nullptr ? impl_->live(attempt_) : nullptr;
+  if (attempt == nullptr) {
+    if (buffer.release != nullptr) buffer.release(buffer.owner);
+    return false;
+  }
+  bool taken;
+  {
+    Attempt::Call call(*attempt);
+    taken = attempt->session->write_owned(id_, buffer);
+  }
+  attempt->pump();
+  return taken;
+}
+
 void Channel::want_data(bool wanted) {
   Attempt* attempt = impl_ != nullptr ? impl_->live(attempt_) : nullptr;
   if (attempt == nullptr) return;
@@ -364,7 +379,10 @@ void Client::connect(Credentials credentials, std::function<void(std::error_code
     refused = Session::validate(credentials);
   }
   if (refused) {
-    asio::post(impl_->executor, [done = std::move(done), refused]() mutable { done(refused); });
+    // Not from inside connect(), and not after the client is gone.
+    asio::post(impl_->executor, [impl = impl_, done = std::move(done), refused] {
+      if (!impl->destroyed && done) done(refused);
+    });
     return;
   }
   impl_->connect_done = std::move(done);

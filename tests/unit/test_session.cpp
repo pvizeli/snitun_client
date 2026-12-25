@@ -75,7 +75,7 @@ TEST(cbc_stream_chains_across_calls) {
 TEST(handshake_sends_token_alone_then_the_answer) {
   Harness h(1);
   CHECK(!h.session->wants_write());
-  REQUIRE(!h.session->start(h.now, h.now + 30s));
+  REQUIRE(!h.session->start(h.now + 30s));
   CHECK(h.session->wants_write());
   CHECK(h.take() == harness::test_token());
   CHECK(h.last_buffers == 1);
@@ -95,7 +95,7 @@ TEST(handshake_sends_token_alone_then_the_answer) {
 
 TEST(challenge_may_arrive_before_the_token_write_completes) {
   Harness h(2);
-  REQUIRE(!h.session->start(h.now, h.now + 30s));
+  REQUIRE(!h.session->start(h.now + 30s));
   h.take();
   h.feed(h.server.challenge());
   CHECK(!h.session->wants_write());
@@ -105,7 +105,7 @@ TEST(challenge_may_arrive_before_the_token_write_completes) {
 
 TEST(frame_right_after_the_answer_was_handed_out_establishes) {
   Harness h(1);
-  REQUIRE(!h.session->start(h.now, h.now + 30s));
+  REQUIRE(!h.session->start(h.now + 30s));
   h.take();
   h.session->batch_written(h.now);
   h.feed(h.server.challenge());
@@ -118,7 +118,7 @@ TEST(frame_right_after_the_answer_was_handed_out_establishes) {
 
 TEST(frame_before_the_answer_is_a_protocol_error) {
   Harness h(1);
-  REQUIRE(!h.session->start(h.now, h.now + 30s));
+  REQUIRE(!h.session->start(h.now + 30s));
   h.take();
   h.session->batch_written(h.now);
   Bytes input = h.server.challenge();
@@ -156,14 +156,14 @@ TEST(validate_checks_credentials_before_connecting) {
   Harness h(1);
   h.session =
       std::make_unique<snitun::Session>(snitun::SessionConfig{}, harness::credentials(9), snitun::evp_crypto(), h);
-  CHECK(h.session->start(h.now, h.now + 1s) == errc::unsupported_version);
+  CHECK(h.session->start(h.now + 1s) == errc::unsupported_version);
   CHECK(!h.session->wants_write());
 }
 
 TEST(handshake_deadline_and_transport_loss) {
   {
     Harness h(1);
-    REQUIRE(!h.session->start(h.now, h.now + 30s));
+    REQUIRE(!h.session->start(h.now + 30s));
     CHECK(h.session->next_deadline() == h.now + 30s);
     h.advance(29s);
     CHECK(!h.end);
@@ -173,7 +173,7 @@ TEST(handshake_deadline_and_transport_loss) {
   }
   {
     Harness h(1);
-    REQUIRE(!h.session->start(h.now, h.now + 30s));
+    REQUIRE(!h.session->start(h.now + 30s));
     h.take();
     h.session->transport_closed();
     CHECK(ended_with(h, errc::handshake_closed));
@@ -758,33 +758,6 @@ TEST(control_frames_go_ahead_of_data) {
   CHECK(h.last_buffers == 3);  // all control headers share one buffer
 }
 
-TEST(throttling_delays_data_after_large_frames_but_not_control) {
-  Harness h(1, {}, 4);  // four large frames per second
-  h.handshake();
-  const auto id = h.open(1);
-  h.session->write(id, peer::pattern(3 * 64 * 1024));
-  h.session->write(id, peer::pattern(100));
-  REQUIRE(h.step());
-  CHECK(h.frames(peer::type_data).size() == 4);  // three large frames, one small
-  h.session->write(id, peer::pattern(100));
-  CHECK(!h.session->wants_write());
-  CHECK(h.session->next_deadline() == h.now + 750ms);
-
-  h.feed(h.server.ping(make_id(9)));
-  REQUIRE(h.step());
-  CHECK(h.frames(peer::type_ping).size() == 1);
-  CHECK(h.frames(peer::type_data).size() == 4);
-
-  h.advance(749ms);
-  CHECK(!h.session->wants_write());
-  h.advance(1ms);
-  REQUIRE(h.step());
-  CHECK(h.frames(peer::type_data).size() == 5);
-  // A batch of small frames causes no delay.
-  h.session->write(id, peer::pattern(100));
-  CHECK(h.session->wants_write());
-}
-
 // --- back-pressure -------------------------------------------------------------
 
 TEST(producer_is_told_to_stop_and_to_go_on) {
@@ -865,24 +838,55 @@ TEST(consumer_stop_sends_pause_and_opposite_changes_cancel) {
   CHECK(!v0.session->wants_write());
 }
 
-TEST(peer_that_ignores_pause_loses_the_channel) {
-  Harness h(1, small_budgets());
+TEST(what_is_in_flight_after_a_pause_fits_the_default_budget) {
+  // A peer that honours Pause had already sent this much when the Pause
+  // reached it. 4 MiB, the earlier default, closed such channels.
+  CHECK(snitun::Budgets{}.channel_input_limit == 64u * 1024 * 1024);
+  CHECK(snitun::Budgets{}.input_limit == 64u * 1024 * 1024);
+  Harness h(1);
   h.handshake();
   const auto id = h.open(1);
-  const auto other = h.open(2);
-  h.feed(h.server.data(make_id(1), peer::pattern(9000)));  // wanted: not counted
   h.session->want_data(id, false);
-  h.feed(h.server.data(make_id(1), peer::pattern(5000)));  // in flight after the pause: still delivered
-  CHECK(h.received[Harness::key(id)].size() == 14000);
-  h.feed(h.server.data(make_id(1), peer::pattern(1)));
-  CHECK(h.received[Harness::key(id)].size() == 14000);
-  h.feed(h.server.data(make_id(1), peer::pattern(10)));  // dropped while closing
-  h.feed(h.server.data(make_id(2), peer::pattern(10)));
-  CHECK(h.received[Harness::key(other)].size() == 10);
   h.flush();
-  CHECK(h.frames(peer::type_close).size() == 1);
-  CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
-  CHECK(!h.end);
+  CHECK(h.frames(peer::type_pause).size() == 1);
+  const Bytes burst = peer::pattern(4 * 1024 * 1024);
+  for (int i = 0; i < 4; ++i) h.feed(h.server.data(make_id(1), burst));
+  CHECK(h.closed.empty());
+  CHECK(h.received[Harness::key(id)].size() == 16u * 1024 * 1024);
+
+  h.session->want_data(id, true);  // the consumer caught up
+  h.flush();
+  CHECK(h.frames(peer::type_resume).size() == 1);
+  h.feed(h.server.data(make_id(1), peer::pattern(100)));
+  CHECK(h.received[Harness::key(id)].size() == 16u * 1024 * 1024 + 100);
+  CHECK(h.closed.empty());
+}
+
+TEST(peer_that_keeps_sending_costs_the_slow_consumer_its_channel_only) {
+  // Version 1 with a peer that does not act on Pause, and version 0, which has
+  // no Pause: the same bound.
+  for (const unsigned version : {0U, 1U}) {
+    Harness h(version, small_budgets());
+    h.handshake();
+    const auto id = h.open(1);
+    const auto other = h.open(2);
+    h.feed(h.server.data(make_id(1), peer::pattern(9000)));  // wanted: not counted
+    h.session->want_data(id, false);
+    h.flush();
+    h.feed(h.server.data(make_id(1), peer::pattern(5000)));  // still delivered
+    CHECK(h.received[Harness::key(id)].size() == 14000);
+    h.feed(h.server.data(make_id(1), peer::pattern(1)));
+    CHECK(h.received[Harness::key(id)].size() == 14000);
+    h.feed(h.server.data(make_id(1), peer::pattern(10)));  // dropped while closing
+    h.feed(h.server.data(make_id(2), peer::pattern(10)));
+    CHECK(h.received[Harness::key(other)].size() == 10);
+    h.flush();
+    CHECK(h.frames(peer::type_pause).size() == (version == 0 ? 0U : 1U));
+    CHECK(h.frames(peer::type_close).size() == 1);
+    CHECK(h.closed.size() == 1);
+    CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
+    CHECK(!h.end);
+  }
 }
 
 TEST(resuming_the_consumer_resets_its_count) {
@@ -899,40 +903,204 @@ TEST(resuming_the_consumer_resets_its_count) {
   CHECK(h.received[Harness::key(id)].size() == 20000);
 }
 
-TEST(connection_wide_input_budget_closes_the_channel_that_crosses_it) {
-  Harness h(1, small_budgets());
+TEST(total_input_budget_closes_the_largest_holder_not_the_one_that_crosses_it) {
+  Harness h(1, small_budgets());  // 5000 per channel, 12000 in total
   h.handshake();
   std::vector<snitun::ChannelId> ids;
   for (unsigned n = 0; n < 4; ++n) {
     ids.push_back(h.open(n));
     h.session->want_data(ids[n], false);
   }
-  for (unsigned n = 0; n < 3; ++n) h.feed(h.server.data(make_id(n), peer::pattern(4000)));
+  h.feed(h.server.data(make_id(0), peer::pattern(4500)));
+  h.feed(h.server.data(make_id(1), peer::pattern(3000)));
+  h.feed(h.server.data(make_id(2), peer::pattern(4000)));
   h.flush();
   CHECK(h.closed.empty());
-  h.feed(h.server.data(make_id(3), peer::pattern(1)));
+
+  // Channel 3 crosses the line with its first bytes. It keeps its channel and
+  // its data; channel 0 holds the most and goes.
+  h.feed(h.server.data(make_id(3), peer::pattern(1000)));
   h.flush();
   CHECK(h.closed.size() == 1);
-  CHECK(h.closed[Harness::key(ids[3])] == errc::budget_exceeded);
+  CHECK(h.closed[Harness::key(ids[0])] == errc::budget_exceeded);
+  CHECK(h.received[Harness::key(ids[3])].size() == 1000);
+  CHECK(h.frames(peer::type_close).size() == 1);
 
-  // A closed channel gives its share back.
-  h.session->abort(ids[0]);
-  h.feed(h.server.data(make_id(1), peer::pattern(900)));
+  // The closed channel gave its share back: 8000 are counted now.
+  h.feed(h.server.data(make_id(3), peer::pattern(3900)));
+  h.flush();
+  CHECK(h.closed.size() == 1);
+  // The next overflow again takes the largest, here the one that crossed.
+  h.feed(h.server.data(make_id(3), peer::pattern(100)));
+  h.feed(h.server.data(make_id(1), peer::pattern(100)));
   h.flush();
   CHECK(h.closed.size() == 2);
+  CHECK(h.closed[Harness::key(ids[3])] == errc::budget_exceeded);
+  CHECK(h.received[Harness::key(ids[1])].size() == 3100);
+  CHECK(!h.end);
 }
 
-TEST(v0_has_only_the_connection_wide_input_bound) {
-  Harness h(0, small_budgets());
+TEST(fast_consumer_next_to_slow_ones_keeps_its_channel_and_its_data) {
+  Harness h(1, small_budgets());
+  h.handshake();
+  const auto fast = h.open(9);
+  std::vector<snitun::ChannelId> slow;
+  for (unsigned n = 0; n < 3; ++n) {
+    slow.push_back(h.open(n));
+    h.session->want_data(slow[n], false);
+  }
+  for (int round = 0; round < 20; ++round) {
+    for (unsigned n = 0; n < 3; ++n) h.feed(h.server.data(make_id(n), peer::pattern(1000)));
+    h.feed(h.server.data(make_id(9), peer::pattern(5000)));
+    h.flush();
+  }
+  CHECK(h.closed.size() == 3);  // every slow one, sooner or later
+  CHECK(!h.closed.contains(Harness::key(fast)));
+  CHECK(h.received[Harness::key(fast)].size() == 100'000);
+  CHECK(h.session->stats().channels_open == 1);
+  CHECK(!h.end);
+}
+
+// --- owned buffers -------------------------------------------------------------
+
+TEST(owned_buffer_is_sent_from_the_callers_memory_and_released_when_written) {
+  Harness h(1);
   h.handshake();
   const auto id = h.open(1);
-  h.session->want_data(id, false);
-  h.feed(h.server.data(make_id(1), peer::pattern(12000)));
+  harness::Owned owned(peer::pattern(30'000));
+  CHECK(h.session->write_owned(id, owned.buffer()));
+  const auto batch = h.session->next_batch(h.now);
+  REQUIRE(batch.size() == 2);
+  CHECK(batch[1].data == owned.data.data());  // no copy
+  CHECK(batch[1].size == 30'000);
+  CHECK(owned.released == 0);
+  for (const snitun::ConstBuffer& buffer : batch) {
+    h.server.absorb({static_cast<const std::byte*>(buffer.data), buffer.size});
+  }
+  h.session->batch_written(h.now);
+  CHECK(owned.released == 1);
+  CHECK(h.sent_data(1) == owned.data);
+  CHECK(h.session->stats().bytes_sent == 30'000);
+}
+
+TEST(owned_buffer_above_64k_goes_out_in_frames_and_keeps_its_place_in_the_order) {
+  Harness h(1);
+  h.handshake();
+  const auto id = h.open(1);
+  harness::Owned owned(peer::pattern(150'000, 2));
+  const Bytes before = peer::pattern(700, 3);
+  const Bytes after = peer::pattern(900, 4);
+  h.session->write(id, before);
+  h.session->write_owned(id, owned.buffer());
+  h.session->write(id, after);
+  REQUIRE(h.begin_write());  // one batch: 700, three pieces of the buffer, 900
+  CHECK(owned.released == 0);
+  h.session->batch_written(h.now);
+  CHECK(owned.released == 1);
+  CHECK(!h.session->wants_write());
+  CHECK(h.frames(peer::type_data).size() == 5);
+  Bytes expected = before;
+  peer::append(expected, owned.data);
+  peer::append(expected, after);
+  CHECK(h.sent_data(1) == expected);
+  for (const peer::Frame& frame : h.frames(peer::type_data)) CHECK(frame.payload.size() <= 65536);
+  CHECK(owned.released == 1);
+}
+
+TEST(owned_buffer_in_flight_is_released_only_when_the_write_is_over) {
+  Harness h(1);
+  h.handshake();
+  const auto id = h.open(1);
+  harness::Owned flying(peer::pattern(300'000));
+  harness::Owned waiting(peer::pattern(5000));
+  h.session->write_owned(id, flying.buffer());
+  h.session->write_owned(id, waiting.buffer());
+  REQUIRE(h.begin_write());  // a batch ends at 256 KiB: part of `flying` is with the transport
+  CHECK(h.frames(peer::type_data).size() == 4);
+  h.session->abort(id);
+  CHECK(flying.released == 0);  // the transport still reads it
+  CHECK(waiting.released == 1);
+  h.session->batch_written(h.now);
+  CHECK(flying.released == 1);
   h.flush();
-  CHECK(h.closed.empty());
-  h.feed(h.server.data(make_id(1), peer::pattern(1)));
+  CHECK(h.frames(peer::type_close).size() == 1);
+  CHECK(flying.released == 1);
+  CHECK(waiting.released == 1);
+}
+
+TEST(owned_buffer_that_is_not_taken_is_released_before_write_returns) {
+  Harness h(1, small_budgets());  // 20000 per channel
+  h.handshake();
+  const auto id = h.open(1);
+  harness::Owned empty(Bytes{});
+  CHECK(h.session->write_owned(id, empty.buffer()));
+  CHECK(empty.released == 1);
+
+  harness::Owned too_large(peer::pattern(20'001));
+  CHECK(!h.session->write_owned(id, too_large.buffer()));
+  CHECK(too_large.released == 1);
   h.flush();
-  CHECK(h.closed[Harness::key(id)] == errc::budget_exceeded);
+  CHECK(h.closed[Harness::key(id)] == errc::channel_output_limit);
+
+  harness::Owned late(peer::pattern(10));
+  CHECK(!h.session->write_owned(id, late.buffer()));  // the channel is gone
+  CHECK(late.released == 1);
+  CHECK(!h.session->write_owned(snitun::ChannelId{}, late.buffer()));  // never existed
+  CHECK(late.released == 2);
+}
+
+TEST(owned_buffers_are_released_once_however_the_channel_or_the_session_ends) {
+  {  // the peer closes the channel
+    Harness h(1);
+    h.handshake();
+    const auto id = h.open(1);
+    harness::Owned owned(peer::pattern(1000));
+    h.session->write_owned(id, owned.buffer());
+    h.feed(h.server.close(make_id(1)));
+    CHECK(owned.released == 1);
+  }
+  {  // close() gives up after the drain time
+    Harness h(1);
+    h.handshake();
+    const auto id = h.open(1);
+    h.feed(h.server.pause(make_id(1)));
+    harness::Owned owned(peer::pattern(1000));
+    h.session->write_owned(id, owned.buffer());
+    h.session->close(id, 5s, h.now);
+    h.advance(5s);
+    CHECK(owned.released == 1);
+  }
+  {  // stop() with one buffer in flight and one queued, then the write completes
+    Harness h(1);
+    h.handshake();
+    const auto id = h.open(1);
+    harness::Owned flying(peer::pattern(1000));
+    harness::Owned queued(peer::pattern(1000));
+    h.session->write_owned(id, flying.buffer());
+    REQUIRE(h.begin_write());
+    h.session->write_owned(id, queued.buffer());
+    h.session->stop();
+    CHECK(queued.released == 1);
+    CHECK(flying.released == 0);
+    h.session->batch_written(h.now);
+    CHECK(flying.released == 1);
+    h.session.reset();
+    CHECK(flying.released == 1);
+    CHECK(queued.released == 1);
+  }
+  {  // the session is destroyed with a write still running
+    Harness h(1);
+    h.handshake();
+    const auto id = h.open(1);
+    harness::Owned flying(peer::pattern(100'000));
+    harness::Owned queued(peer::pattern(1000));
+    h.session->write_owned(id, flying.buffer());
+    h.session->write_owned(id, queued.buffer());
+    REQUIRE(h.begin_write());
+    h.session.reset();
+    CHECK(flying.released == 1);
+    CHECK(queued.released == 1);
+  }
 }
 
 // --- close states --------------------------------------------------------------
@@ -1213,6 +1381,23 @@ TEST(calls_from_inside_on_close_and_on_channel) {
   CHECK(h.frames(peer::type_close).size() == 3);
 }
 
+TEST(channel_written_to_and_then_refused_reports_nothing_after_the_refusal) {
+  Harness h(1, small_budgets());
+  h.handshake();
+  h.channel_hook = [&](snitun::ChannelId ch) {
+    CHECK(h.session->write(ch, peer::pattern(8000)));  // reaches the high-water mark
+    return false;
+  };
+  const auto id = h.open(1);
+  CHECK(h.log.back() == "writable 0 no");  // inside on_channel
+  const std::size_t lines = h.log.size();
+  h.flush();
+  CHECK(h.log.size() == lines);
+  CHECK(!h.closed.contains(Harness::key(id)));
+  CHECK(h.sent_data(1).empty());
+  CHECK(h.frames(peer::type_close).size() == 1);
+}
+
 TEST(stop_from_inside_every_callback) {
   const auto expect_stopped = [](Harness& h, std::size_t channels) {
     CHECK(ended_with(h, errc::stopped));
@@ -1230,7 +1415,7 @@ TEST(stop_from_inside_every_callback) {
   {  // on_established
     Harness h(1);
     h.established_hook = [&] { h.session->stop(); };
-    REQUIRE(!h.session->start(h.now, h.now + 30s));
+    REQUIRE(!h.session->start(h.now + 30s));
     h.take();
     h.session->batch_written(h.now);
     h.feed(h.server.challenge());
@@ -1334,6 +1519,84 @@ TEST(a_channel_closed_for_its_own_reason_keeps_that_reason_when_the_session_ends
   h.session->transport_closed();
   CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
   CHECK(ended_with(h, errc::connection_lost));
+}
+
+// A crypto provider whose calls fail on request.
+struct FailingCrypto {
+  static inline bool fail_cipher_new = false;
+  static inline bool fail_update = false;
+  static inline bool fail_random = false;
+  static inline bool fail_sha = false;
+
+  static snitun::Crypto make() {
+    fail_cipher_new = fail_update = fail_random = fail_sha = false;
+    snitun::Crypto crypto;
+    crypto.cipher_new = [](void*, bool encrypt, const std::byte* key, const std::byte* iv) noexcept -> void* {
+      return fail_cipher_new ? nullptr : snitun::evp_crypto().cipher_new(nullptr, encrypt, key, iv);
+    };
+    crypto.cipher_update = [](void*, void* cipher, std::byte* data, std::size_t size) noexcept {
+      return !fail_update && snitun::evp_crypto().cipher_update(nullptr, cipher, data, size);
+    };
+    crypto.cipher_free = [](void*, void* cipher) noexcept { snitun::evp_crypto().cipher_free(nullptr, cipher); };
+    crypto.sha256 = [](void*, const std::byte* data, std::size_t size, std::byte* out) noexcept {
+      return !fail_sha && snitun::evp_crypto().sha256(nullptr, data, size, out);
+    };
+    crypto.random_bytes = [](void*, std::byte* out, std::size_t size) noexcept {
+      return !fail_random && snitun::evp_crypto().random_bytes(nullptr, out, size);
+    };
+    return crypto;
+  }
+};
+
+TEST(a_failing_crypto_provider_ends_the_session_with_crypto_failed) {
+  const snitun::Crypto crypto = FailingCrypto::make();
+  {  // no cipher: start() reports it and nothing else happens
+    Harness h(1);
+    FailingCrypto::fail_cipher_new = true;
+    snitun::Session session({}, harness::credentials(1), crypto, h);
+    CHECK(session.start(h.now + 30s) == errc::crypto_failed);
+    CHECK(!session.wants_write());
+    CHECK(!h.end);
+  }
+  FailingCrypto::make();
+  {  // the digest for the answer
+    Harness h(1);
+    h.session = std::make_unique<snitun::Session>(snitun::SessionConfig{}, harness::credentials(1), crypto, h);
+    REQUIRE(!h.session->start(h.now + 30s));
+    h.take();
+    h.session->batch_written(h.now);
+    FailingCrypto::fail_sha = true;
+    h.feed(h.server.challenge());
+    CHECK(ended_with(h, errc::crypto_failed));
+  }
+  FailingCrypto::make();
+  for (const int step : {0, 1, 2}) {  // established: decrypting, random bytes, encrypting
+    Harness h(1);
+    h.session = std::make_unique<snitun::Session>(snitun::SessionConfig{}, harness::credentials(1), crypto, h);
+    h.handshake();
+    const auto id = h.open(1);
+    harness::Owned owned(peer::pattern(1000));
+    h.session->write_owned(id, owned.buffer());
+    if (step == 0) {
+      FailingCrypto::fail_update = true;
+      h.feed(h.server.ping(make_id(3)));
+    } else {
+      // Each header takes 11 random bytes from a pool of 256: enough frames to
+      // need the provider again.
+      if (step == 1) FailingCrypto::fail_random = true;
+      if (step == 2) FailingCrypto::fail_update = true;
+      for (int i = 0; i < 40 && !h.end; ++i) {
+        h.session->write(id, peer::pattern(10));
+        if (h.session->next_batch(h.now).empty()) break;
+        h.session->batch_written(h.now);
+      }
+    }
+    CHECK(ended_with(h, errc::crypto_failed));
+    CHECK(h.closed[Harness::key(id)] == errc::crypto_failed);
+    h.session.reset();
+    CHECK(owned.released == 1);
+    FailingCrypto::make();
+  }
 }
 
 TEST(secret_is_move_only_and_cleared) {

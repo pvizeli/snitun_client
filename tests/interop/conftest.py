@@ -104,10 +104,11 @@ class Reference:
 class Tunnel:
     """One `snitun_forward` process."""
 
-    def __init__(self, directory: Path, reference: Reference, target_port: int, *, token: bytes, key: bytes, iv: bytes, version: int) -> None:
+    def __init__(self, directory: Path, reference: Reference, target_port: int, *, token: bytes, key: bytes, iv: bytes, version: int, channel_input_limit: int | None = None) -> None:
         credentials = directory / f"credentials-{time.monotonic_ns()}"
         credentials.write_text(
             f"token={token.decode()}\naes_key={key.hex()}\naes_iv={iv.hex()}\nprotocol_version={version}\n"
+            + (f"channel_input_limit={channel_input_limit}\n" if channel_input_limit is not None else "")
         )
         self.process = subprocess.Popen(
             [_forward_binary(), str(credentials), "127.0.0.1", str(reference.peer_port), "127.0.0.1", str(target_port)],

@@ -45,11 +45,9 @@ class Category final : public std::error_category {
       case errc::stopped:
         return "stopped locally";
       case errc::channel_overflow:
-        return "channel received too much data after a pause";
+        return "channel received too much data after its consumer stopped";
       case errc::channel_output_limit:
         return "channel output queue limit reached";
-      case errc::channel_refused:
-        return "channel refused";
       case errc::budget_exceeded:
         return "connection memory budget reached";
       case errc::crypto_failed:

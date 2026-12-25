@@ -42,7 +42,6 @@ struct Credentials {
   Secret aes_key;                 ///< 32 bytes
   Secret aes_iv;                  ///< 16 bytes
   unsigned protocol_version = 0;  ///< 0, 1 or 2
-  unsigned throttling = 0;        ///< large frames per second; 0: no limit
 };
 
 /// An IPv4 or IPv6 address as the server declared it. Nothing authenticated it.
@@ -66,13 +65,17 @@ struct ChannelId {
 
 /// Memory bounds. All values are bytes. See docs/session.md.
 struct Budgets {
-  std::size_t channel_output_high = 256 * 1024;       ///< producer told to stop
-  std::size_t channel_output_low = 64 * 1024;         ///< producer told to go on
-  std::size_t channel_output_limit = 1024 * 1024;     ///< channel closed
-  std::size_t output_high = 32 * 1024 * 1024;         ///< every producer told to stop
-  std::size_t output_low = 16 * 1024 * 1024;          ///< every producer told to go on
-  std::size_t channel_input_limit = 4 * 1024 * 1024;  ///< after a pause (v1, v2)
-  std::size_t input_limit = 32 * 1024 * 1024;         ///< over all stopped consumers
+  std::size_t channel_output_high = 256 * 1024;    ///< producer told to stop
+  std::size_t channel_output_low = 64 * 1024;      ///< producer told to go on
+  std::size_t channel_output_limit = 1024 * 1024;  ///< channel closed
+  std::size_t output_high = 32 * 1024 * 1024;      ///< every producer told to stop
+  std::size_t output_low = 16 * 1024 * 1024;       ///< every producer told to go on
+  /// Data that may still arrive for one channel after its consumer said stop.
+  /// Beyond it the channel is closed.
+  std::size_t channel_input_limit = 64 * 1024 * 1024;
+  /// The same, summed over all channels whose consumers said stop. Beyond it
+  /// the channel with the largest share is closed, until the sum fits.
+  std::size_t input_limit = 64 * 1024 * 1024;
 };
 
 struct Stats {
@@ -87,6 +90,19 @@ struct Stats {
 struct ConstBuffer {
   const void* data = nullptr;
   std::size_t size = 0;
+};
+
+/// Memory that the caller hands over with `Session::write_owned` instead of having
+/// it copied. The session calls `release(owner)` exactly once: when the bytes
+/// were written, when they are discarded (the channel or the session ended), or
+/// before the call returns if it does not take them. `release` may run inside
+/// any call into the session, including its destructor, and must not call back
+/// into the session. A null `release` is for memory that outlives the session.
+struct OwnedBuffer {
+  const std::byte* data = nullptr;
+  std::size_t size = 0;
+  void (*release)(void* owner) noexcept = nullptr;
+  void* owner = nullptr;
 };
 
 /// Crypto the session needs, supplied by its driver. Every function is called

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MPL-2.0
+// What the parts of the session share: the wire constants, the limits that are
+// not configurable, and the private types of `Session`.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+
+#include "snitun/session.hpp"
+
+namespace snitun {
+
+inline constexpr std::size_t header_size = 32;
+inline constexpr std::size_t offset_type = 16;
+inline constexpr std::size_t offset_size = 17;
+inline constexpr std::size_t offset_extra = 21;
+inline constexpr std::size_t extra_size = 11;
+
+inline constexpr std::uint8_t type_new = 0x01;
+inline constexpr std::uint8_t type_data = 0x02;
+inline constexpr std::uint8_t type_close = 0x04;
+inline constexpr std::uint8_t type_ping = 0x08;
+inline constexpr std::uint8_t type_pause = 0x16;
+inline constexpr std::uint8_t type_resume = 0x32;
+
+inline constexpr std::size_t max_token_size = 2048;
+inline constexpr std::uint32_t max_inbound_payload = 4 * 1024 * 1024;
+inline constexpr std::size_t large_block = 64 * 1024;
+inline constexpr std::size_t small_block = 4 * 1024;
+inline constexpr std::size_t max_free_blocks = 16;  // per pool
+inline constexpr std::size_t max_frame = 64 * 1024;
+inline constexpr std::size_t max_batch_bytes = 256 * 1024;
+inline constexpr std::size_t max_batch_buffers = 64;
+inline constexpr std::size_t max_batch_control = 64;
+inline constexpr std::size_t max_pongs = 16;
+// One ping, the pongs, the control frames and a header per data frame.
+inline constexpr std::size_t max_batch_headers = 1 + max_pongs + max_batch_control + max_batch_buffers / 2;
+
+inline constexpr std::chrono::seconds ping_interval{50};
+inline constexpr std::chrono::seconds ping_timeout{90};
+
+inline std::byte to_byte(std::uint8_t value) noexcept { return static_cast<std::byte>(value); }
+
+/// A piece of a channel's output queue. The payload either follows this
+/// header (a pooled block that `write` copied into) or belongs to the caller
+/// (a carrier for an `OwnedBuffer`, capacity 0).
+struct Session::Block {
+  Block* next;
+  const std::byte* bytes;
+  std::size_t read;   // sent or in flight up to here
+  std::size_t write;  // filled up to here
+  std::size_t capacity;
+  // The driver's write reads from a block with frames in flight, so such a
+  // block is never freed: it is detached from its queue and freed when the
+  // batch is written.
+  std::uint32_t frames_in_flight;
+  bool detached;
+  void (*release)(void* owner) noexcept;
+  void* owner;
+
+  std::byte* space() noexcept { return reinterpret_cast<std::byte*>(this + 1); }
+  std::size_t room() const noexcept { return capacity - std::min(capacity, write); }
+};
+
+struct Session::Channel {
+  enum class State : std::uint8_t {
+    free,
+    open,
+    flushing,  // local close(): queued output still goes out
+    closing,   // a Close frame is owed or being written
+  };
+
+  WireId wire{};
+  Address remote{};
+  std::uint32_t generation = 1;
+  State state = State::free;
+  bool notify = false;      // the driver accepted it, so it gets on_close
+  bool want = true;         // the consumer wants data
+  bool pause_sent = false;  // what the peer was last told
+  bool peer_paused = false;
+  bool high = false;     // above the output high-water mark
+  bool writable = true;  // what the producer was last told
+  bool close_pending = false;
+  bool close_in_flight = false;
+  bool in_ready = false;    // survives reuse of the slot: the ring entry does too
+  bool in_control = false;  // same
+  Block* head = nullptr;
+  Block* tail = nullptr;
+  std::size_t queued = 0;  // bytes not yet written, including those in flight
+  std::size_t flight = 0;
+  std::size_t unwanted = 0;  // received since the consumer said stop
+  TimePoint drain_deadline{};
+  std::error_code reason;
+};
+
+class Session::Scope {
+ public:
+  explicit Scope(Session& session) noexcept : session_(session) { ++session_.depth_; }
+  ~Scope() {
+    if (--session_.depth_ == 0 && session_.teardown_pending_) session_.teardown();
+  }
+  Scope(const Scope&) = delete;
+  Scope& operator=(const Scope&) = delete;
+
+ private:
+  Session& session_;
+};
+
+}  // namespace snitun

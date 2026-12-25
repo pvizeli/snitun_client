@@ -8,7 +8,8 @@
 // open and carry data within a short input. The target fails on any sanitizer report and
 // on a broken promise of the session: a callback for a channel after its
 // `on_close`, a second `on_close` or `on_end`, a callback after `on_end`, more
-// open channels than allowed, or a batch larger than its bound.
+// open channels than allowed, a batch larger than its bound, or an owned
+// buffer that is released twice or never.
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -81,7 +82,11 @@ struct Driver : snitun::SessionEvents {
       channels.push_back(id);
       require(open.size() <= max_channels);
     }
+    // The channel is usable inside the call, also when it is then refused:
+    // a write here can report it as not writable before the refusal.
+    offered = key(id);
     react(id);
+    offered = 0;
     return accept;
   }
   void on_data(snitun::ChannelId id, std::span<const std::byte> data) override {
@@ -92,7 +97,7 @@ struct Driver : snitun::SessionEvents {
   }
   void on_writable(snitun::ChannelId id, bool) override {
     require(!ended);
-    require(open.contains(key(id)));
+    require(open.contains(key(id)) || key(id) == offered);
     react(id);
   }
   void on_close(snitun::ChannelId id, std::error_code) override {
@@ -140,6 +145,7 @@ struct Driver : snitun::SessionEvents {
   std::uint8_t accept_mask = 0xFF;
   std::uint8_t reaction = 0;
   bool established = false;
+  std::uint64_t offered = 0;  // the channel inside on_channel; no handle has key 0
   bool ended = false;
 };
 
@@ -169,14 +175,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   credentials.aes_key = snitun::Secret(std::span{secret}.first(32));
   credentials.aes_iv = snitun::Secret(std::span{secret}.first(16));
   credentials.protocol_version = setup & 3U;  // 3 is rejected by start()
-  credentials.throttling = (setup & 0x40U) != 0 ? 2 : 0;
 
   Driver driver;
   driver.max_channels = config.max_channels;
   driver.accept_mask = in.byte();
   snitun::Session session(config, std::move(credentials), identity, driver);
   driver.session = &session;
-  if (session.start(driver.now, driver.now + 30s)) return 0;
+  if (session.start(driver.now + 30s)) return 0;
 
   std::vector<std::byte> buffer;
   bool in_flight = false;
@@ -270,10 +275,21 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         driver.now += std::chrono::milliseconds(static_cast<unsigned>(arg) * 700U);
         session.on_time(driver.now);
         break;
-      case 6:
-        session.write(pick(arg),
-                      std::as_bytes(std::span{driver.payload}).first(static_cast<std::size_t>(arg) * 270U + 1U));
+      case 6: {
+        const auto piece = std::as_bytes(std::span{driver.payload}).first(static_cast<std::size_t>(arg) * 270U + 1U);
+        if ((arg & 1U) != 0) {
+          session.write(pick(arg), piece);
+        } else {
+          // The owner is a heap object that the release frees: a second
+          // release is a double free and a missing one a leak, and the
+          // sanitizers report both.
+          session.write_owned(
+              pick(arg),
+              snitun::OwnedBuffer{piece.data(), piece.size(),
+                                  [](void* owner) noexcept { delete static_cast<int*>(owner); }, new int(0)});
+        }
         break;
+      }
       case 7:
         session.want_data(pick(arg), (arg & 0x80U) != 0);
         break;

@@ -34,8 +34,8 @@ does on the wire. Each row was observed against snitun at commit
 | Token | Sent in one write, as the server reads it with one read. |
 | Keepalive | The client pings after 50 s without a ping in flight and gives up when no answer came for 90 s. The server drops a client it has not heard from for longer. |
 | Pong | Any `Ping` frame whose extra field starts with `pong` counts as the answer. A ping from the server is answered with its own channel ID. |
-| `throttling` | After a frame of 8192 bytes or more the sender waits 1/`throttling` seconds. |
-| Pause and resume | Sent by the client on versions 1 and 2 only. Data that was already on its way still arrives after a pause. |
+| `throttling` | Not implemented. The reference client delays its sends by this value; it is not part of the protocol documents. |
+| Pause and resume | Sent by the client on versions 1 and 2 only. Data that was already on its way still arrives after a pause, so the client accepts it up to a budget. |
 
 ## Where the library is stricter than the reference
 

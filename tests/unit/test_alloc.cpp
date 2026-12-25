@@ -34,11 +34,17 @@ namespace {
 struct Echo final : snitun::SessionEvents {
   snitun::Session* session = nullptr;
   std::size_t received = 0;
+  bool owned = false;
   void on_established() override {}
   bool on_channel(snitun::ChannelId, const snitun::Address&) override { return true; }
   void on_data(snitun::ChannelId id, std::span<const std::byte> data) override {
     received += data.size();
-    session->write(id, data);
+    if (owned) {
+      // The read buffer outlives the batch in this test, so it can be lent.
+      session->write_owned(id, snitun::OwnedBuffer{data.data(), data.size(), nullptr, nullptr});
+    } else {
+      session->write(id, data);
+    }
   }
   void on_writable(snitun::ChannelId, bool) override {}
   void on_close(snitun::ChannelId, std::error_code) override {}
@@ -47,16 +53,17 @@ struct Echo final : snitun::SessionEvents {
 
 }  // namespace
 
-TEST(data_path_does_not_allocate) {
+void echo_without_allocation(std::size_t frame_size, bool owned) {
   const unsigned channels = 8;
-  for (const std::size_t frame_size : {std::size_t{200}, std::size_t{8192}, std::size_t{60'000}}) {
+  {
     peer::Server server(harness::test_key(), harness::test_iv(), 2);
     Echo echo;
+    echo.owned = owned;
     snitun::Session session({}, harness::credentials(2), snitun::evp_crypto(), echo);
     echo.session = &session;
     snitun::TimePoint now = snitun::TimePoint{} + 1h;
 
-    REQUIRE(!session.start(now, now + 30s));
+    REQUIRE(!session.start(now + 30s));
     session.next_batch(now);
     session.batch_written(now);
     Bytes challenge = server.challenge();
@@ -96,6 +103,13 @@ TEST(data_path_does_not_allocate) {
     CHECK(after == before);
     CHECK(echo.received == static_cast<std::size_t>(rounds) * channels * frame_size);
     CHECK(session.stats().bytes_sent == echo.received);
+  }
+}
+
+TEST(data_path_does_not_allocate) {
+  for (const std::size_t frame_size : {std::size_t{200}, std::size_t{8192}, std::size_t{60'000}}) {
+    echo_without_allocation(frame_size, false);
+    echo_without_allocation(frame_size, true);
   }
 }
 

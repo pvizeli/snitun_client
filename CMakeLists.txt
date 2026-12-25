@@ -44,6 +44,9 @@ endfunction()
 # ---- session ----------------------------------------------------------------
 add_library(snitun_client_session STATIC
   src/session/session.cpp
+  src/session/session_channels.cpp
+  src/session/session_input.cpp
+  src/session/session_output.cpp
   src/session/types.cpp)
 add_library(snitun_client::session ALIAS snitun_client_session)
 set_target_properties(snitun_client_session PROPERTIES EXPORT_NAME session POSITION_INDEPENDENT_CODE ON)
@@ -99,6 +102,8 @@ if(SNITUN_CLIENT_BUILD_TESTS AND SNITUN_CLIENT_BUILD_CLIENT)
   enable_testing()
   add_subdirectory(tests/unit)
   add_subdirectory(tools)
+  add_subdirectory(bench)
+  add_subdirectory(examples)
 endif()
 if(SNITUN_CLIENT_FUZZ)
   add_subdirectory(fuzz)

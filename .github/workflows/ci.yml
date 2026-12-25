@@ -140,7 +140,7 @@ jobs:
           cmake --build build-session
 
   sanitizers:
-    name: sanitizers, clang-tidy and fuzz smoke
+    name: sanitizers, clang-tidy and fuzz
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,16 +158,24 @@ jobs:
       - name: clang-tidy
         run: |
           pip install clang-tidy==19.1.0.1
-          clang-tidy -p build --quiet src/session/session.cpp src/session/types.cpp \
-            src/client/client.cpp src/client/evp_crypto.cpp
-      - name: Fuzz the session for 60 s
+          clang-tidy -p build --quiet src/session/*.cpp src/client/*.cpp
+      - name: Client tests under ThreadSanitizer
+        # test_alloc replaces operator new, which ThreadSanitizer does too, so
+        # only the test that has a second thread (the resolver's) is built.
+        run: |
+          cmake -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DSNITUN_CLIENT_WERROR=ON -DSNITUN_CLIENT_SANITIZE=thread
+          cmake --build build-tsan --target test_client
+          build-tsan/tests/unit/test_client
+      - name: Fuzz from the kept corpus, 60 s for the session and 20 s for the access list
         run: |
           cmake -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++-19 \
             -DSNITUN_CLIENT_WERROR=ON -DSNITUN_CLIENT_FUZZ=ON -DSNITUN_CLIENT_BUILD_CLIENT=OFF \
             -DSNITUN_CLIENT_SANITIZE=fuzzer-no-link,address,undefined
           cmake --build build-fuzz
-          mkdir corpus
-          build-fuzz/fuzz/fuzz_session -max_total_time=60 -max_len=4096 corpus
+          mkdir found-session found-access-list
+          build-fuzz/fuzz/fuzz_session -max_total_time=60 -max_len=4096 found-session fuzz/corpus/session
+          build-fuzz/fuzz/fuzz_access_list -max_total_time=20 -max_len=400 found-access-list fuzz/corpus/access_list
 
   interop:
     name: interop with the reference server

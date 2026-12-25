@@ -4,10 +4,13 @@
 and reads no clock. A driver owns the transport and calls the session; `snitun::Client`
 is such a driver for standalone Asio, and `src/client/client.cpp` is the example to read.
 
+To embed the session without CMake, compile `src/session/*.cpp` with `include/` on the
+include path. It needs C++20 and nothing else.
+
 ## The loop
 
 ```cpp
-session.start(now, now + 30s);          // the handshake must be done by then
+session.start(now + 30s);               // the handshake must be done by then
 // after start() and after every call below:
 //   if (session.wants_write() && no write is running)  write session.next_batch(now)
 //   arm one timer for session.next_deadline()
@@ -51,24 +54,56 @@ gone does nothing, so an ID may be kept and used late without harm.
 
 ## Flow control and memory
 
-Output, per channel: `write` copies into the channel's queue. Above
-`channel_output_high` the session calls `on_writable(id, false)`; below
-`channel_output_low` it calls `on_writable(id, true)`. A producer that keeps writing
-loses the channel at `channel_output_limit` (`errc::channel_output_limit`). Above
+### Output
+
+`write` copies into the channel's queue. `write_owned` queues the caller's memory
+instead and calls its release function exactly once: in `batch_written` when the bytes
+were written, when they are discarded (abort, drain timeout, the peer's `Close`, the end
+of the session), at the latest in the destructor, or before `write_owned` returns if the
+channel does not take them. The release function must not call into the session. A
+buffer larger than a frame (64 KiB) goes out in several frames and is released after the
+last.
+
+Whether `write_owned` is faster depends on the producer. Measured with
+`bench/bench_session` (see the README): a 64 KiB piece costs about half as much as with
+`write` if the producer reuses its buffers; at 1 KiB and below there is no gain; and a
+producer that allocates a buffer per write is several times slower than `write`.
+
+Above `channel_output_high` queued bytes the session calls `on_writable(id, false)`;
+below `channel_output_low` it calls `on_writable(id, true)`. A producer that keeps
+writing loses the channel at `channel_output_limit` (`errc::channel_output_limit`). Above
 `output_high` over all channels every producer is told to stop.
 
-Input: `want_data(id, false)` sends `Pause` on protocol versions 1 and 2. Data that was
-already on its way still arrives and `on_data` still delivers it. If more than
-`channel_input_limit` arrives for a channel after its pause, the channel is closed
-(`errc::channel_overflow`). On version 0 there is no pause; only `input_limit`, the bound
-over all stopped consumers, applies (`errc::budget_exceeded`).
+A server that sends `Pause` for a channel stops that channel's queue at once; the other
+channels go on in turn.
 
-A server that honours `Pause` and `Resume` paces the client the same way: a paused
-channel keeps its queue, and the other channels go on in turn.
+### Input
+
+The session does not buffer input: `on_data` hands every byte to the consumer.
+`want_data(id, false)` says that the consumer cannot keep up. On protocol versions 1 and
+2 a `Pause` goes out. The consumer must still take what arrives afterwards:
+
+- a server that honours `Pause` had data on its way, on a fast link megabytes of it;
+- some servers do not act on `Pause`, and version 0 has none.
+
+The session counts the bytes a channel receives while its consumer said stop, and
+forgets the count at `want_data(id, true)`.
+
+- More than `channel_input_limit` for one channel: that channel is closed
+  (`errc::channel_overflow`).
+- More than `input_limit` over all channels: the channel with the largest count is
+  closed (`errc::budget_exceeded`), then the next largest, until the sum fits. The
+  channel whose data happened to cross the line is not singled out, and a channel whose
+  consumer never said stop is not counted at all. So slow consumers cost their own
+  channels, largest first, and the others keep theirs.
+
+Both limits are 64 MiB by default: what a correct server can have in flight on a fast
+link stays far below it, and one tunnel cannot make its consumers hold more than that in
+total, however many channels it has.
 
 The defaults are in `snitun::Budgets` (`include/snitun/types.hpp`). What a session holds
 besides the queues is bounded too: at most `max_channels` channels and as many pending
-refusals, one ping, 16 pending pongs.
+refusals, one ping, 16 pending pongs, and 16 free blocks per size.
 
 ## What the session refuses
 

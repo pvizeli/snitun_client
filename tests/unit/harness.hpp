@@ -38,21 +38,29 @@ inline Bytes test_token(std::size_t size = 200) {
   return token;
 }
 
-inline snitun::Credentials credentials(unsigned version, unsigned throttling = 0) {
+inline snitun::Credentials credentials(unsigned version) {
   snitun::Credentials out;
   out.token = snitun::Secret(test_token());
   out.aes_key = snitun::Secret(test_key());
   out.aes_iv = snitun::Secret(test_iv());
   out.protocol_version = version;
-  out.throttling = throttling;
   return out;
 }
 
+/// A buffer handed to the session with `OwnedBuffer`; counts its releases.
+struct Owned {
+  explicit Owned(Bytes bytes) : data(std::move(bytes)) {}
+  snitun::OwnedBuffer buffer() {
+    return {data.data(), data.size(), [](void* owner) noexcept { ++static_cast<Owned*>(owner)->released; }, this};
+  }
+  Bytes data;
+  int released = 0;
+};
+
 struct Harness : snitun::SessionEvents {
-  explicit Harness(unsigned version, snitun::SessionConfig config = {}, unsigned throttling = 0)
+  explicit Harness(unsigned version, snitun::SessionConfig config = {})
       : server(test_key(), test_iv(), version),
-        session(
-            std::make_unique<snitun::Session>(config, credentials(version, throttling), snitun::evp_crypto(), *this)) {}
+        session(std::make_unique<snitun::Session>(config, credentials(version), snitun::evp_crypto(), *this)) {}
 
   // --- events ---
   void on_established() override {
@@ -133,7 +141,7 @@ struct Harness : snitun::SessionEvents {
   }
 
   void handshake() {
-    REQUIRE(!session->start(now, now + 30s));
+    REQUIRE(!session->start(now + 30s));
     const Bytes token = take();
     CHECK(token == test_token());
     session->batch_written(now);

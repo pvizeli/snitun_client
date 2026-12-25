@@ -47,9 +47,12 @@ class Channel {
   /// The caller's address as the server declared it. Unspecified if the
   /// channel is gone.
   asio::ip::address remote_address() const;
-  /// Queues `data` (one copy; `data` is not kept). False: the channel is gone
-  /// or closing.
+  /// Queues a copy of `data`. False: the channel is gone or closing.
   bool write(std::span<const std::byte> data);
+  /// Queues `buffer` without copying it; see `OwnedBuffer` for when it is
+  /// released. Worth it for large pieces from a producer that reuses its
+  /// buffers; a small piece is cheaper to copy.
+  bool write_owned(OwnedBuffer buffer);
   /// Tells the server to stop (`false`) or go on (`true`) sending. Data already
   /// on its way still arrives and must be taken.
   void want_data(bool wanted);
@@ -84,9 +87,10 @@ class ChannelHandler {
 /// A SniTun client for one tunnel on a standalone-Asio executor.
 ///
 /// All calls and callbacks happen on the executor given at construction, which
-/// must not run handlers concurrently (one thread, or a strand). One
-/// `connect()` is one attempt; there is no automatic reconnect. After the
-/// attempt or the connection ended, `connect()` may be called again.
+/// must not run handlers concurrently (one thread, or a strand) and whose
+/// execution context must outlive the client. One `connect()` is one attempt;
+/// there is no automatic reconnect. After the attempt or the connection ended,
+/// `connect()` may be called again. docs/client.md has the details.
 class Client {
  public:
   /// Returns the handler for a new channel, or null to refuse it.
@@ -103,8 +107,13 @@ class Client {
   void on_disconnect(std::function<void(std::error_code)> callback);
   /// Starts one attempt. `done` is called once, never from inside `connect()`:
   /// with an empty code when the tunnel is up, otherwise with the reason.
+  /// While an attempt or a connection exists, another `connect()` fails with
+  /// `std::errc::operation_in_progress` or `std::errc::already_connected` and
+  /// changes nothing.
   void connect(Credentials credentials, std::function<void(std::error_code)> done);
-  /// Ends the attempt or the connection with `errc::stopped`.
+  /// Ends the attempt (`done` gets `errc::stopped`) or the connection
+  /// (`on_disconnect` gets it; every channel gets `on_close` first). Output
+  /// that is still queued is discarded. Does nothing if there is neither.
   void stop();
   /// Applies to channels opened from now on. Empty: every caller is admitted.
   void set_access_list(std::optional<AccessList> list);

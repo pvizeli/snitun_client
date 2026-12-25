@@ -80,9 +80,10 @@ def test_200_channels_at_once(reference, echo, start_tunnel, version):
 @pytest.mark.parametrize("version", [1, 2])
 def test_slow_target_is_held_back_by_pause(reference, echo, start_tunnel, version):
     # The target reads about 4 MiB/s, far slower than the tunnel delivers. The
-    # client asks the server to pause; without that, more than its 4 MiB
-    # allowance would arrive and the channel would be closed.
-    tunnel = start_tunnel(reference, version=version)
+    # client asks the server to pause. Version 1 runs with a budget of 4 MiB
+    # for what still arrives after that, so the channel survives only because
+    # the server stops; version 2 runs with the default.
+    tunnel = start_tunnel(reference, version=version, channel_input_limit=4 * MIB if version == 1 else None)
     echo.read_delay = 0.015
     payload = os.urandom(MIB) * 12
     with echo.client(reference.sni_port) as connection:
@@ -92,9 +93,9 @@ def test_slow_target_is_held_back_by_pause(reference, echo, start_tunnel, versio
 
 
 def test_slow_target_on_v0_loses_the_channel_not_the_tunnel(reference, echo, start_tunnel):
-    # Version 0 has no pause. The client's connection-wide bound (32 MiB) is all
-    # that stops a fast sender, and it closes that one channel.
-    tunnel = start_tunnel(reference, version=0)
+    # Version 0 has no pause, so the server keeps sending. The client's budget
+    # (set to 8 MiB here; 64 MiB by default) closes that one channel.
+    tunnel = start_tunnel(reference, version=0, channel_input_limit=8 * MIB)
     echo.read_delay = 0.05
     payload = os.urandom(MIB) * 48
     with echo.client(reference.sni_port, timeout=60) as connection:

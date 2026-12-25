@@ -16,8 +16,10 @@ Status: **in development, no release yet.** The API can still change.
 | `snitun_client::session` | The protocol as a state machine without I/O: you feed it the bytes you received, write the bytes it hands you and tell it the time. | C++20 |
 | `snitun_client::client` | Runs a session on a TCP connection. | standalone [Asio](https://think-async.com/Asio/), libcrypto (OpenSSL 3 or AWS-LC) |
 
-`docs/session.md` describes how to drive a session, the callback rules and the memory
-bounds. The headers in `include/snitun/` document each call.
+- [`docs/client.md`](docs/client.md): using the client, with a complete example.
+- [`docs/session.md`](docs/session.md): driving a session yourself, the callback rules
+  and the memory bounds.
+- The headers in `include/snitun/` document each call.
 
 ## Example
 
@@ -50,11 +52,13 @@ int main() {
 
 A real handler stops writing when `on_writable(false)` arrives and calls
 `Channel::want_data(false)` while it cannot take more input; the echo above does neither.
-`tools/snitun_forward.cpp` is a complete example that forwards every channel to a TCP
-address.
+[`examples/echo.cpp`](examples/echo.cpp) is the complete program, and
+`tools/snitun_forward.cpp` forwards every channel to a TCP address.
 
 What the library leaves to you:
 
+- **Pacing.** The client sends as fast as the connection takes it. The `throttling`
+  value that a token service may hand out is not used.
 - **Tokens.** It takes the token, key and IV as they are and does not fetch or renew them.
 - **Reconnecting.** One `connect()` is one attempt. After `on_disconnect` you decide when
   to connect again and with which token.
@@ -83,11 +87,11 @@ downloaded and checked against a pinned hash.
 | `SNITUN_CLIENT_BUILD_CLIENT` | `ON` | Build `snitun_client::client`. `OFF` leaves the session, which needs neither Asio nor libcrypto. |
 | `SNITUN_CLIENT_ASIO_TARGET` | empty | An existing target that provides standalone Asio. |
 | `SNITUN_CLIENT_CRYPTO_TARGET` | empty | An existing target that provides the OpenSSL EVP API. |
-| `SNITUN_CLIENT_BUILD_TESTS` | `ON` at top level | Tests and `snitun_forward`. |
+| `SNITUN_CLIENT_BUILD_TESTS` | `ON` at top level | Tests, the example, the benchmark and `snitun_forward`. |
 | `SNITUN_CLIENT_INSTALL` | `ON` at top level | Install rules. |
 | `SNITUN_CLIENT_WERROR` | `OFF` | Warnings are errors. |
 | `SNITUN_CLIENT_SANITIZE` | empty | Sanitizers for the whole build, for example `address,undefined`. |
-| `SNITUN_CLIENT_FUZZ` | `OFF` | Build the libFuzzer target (Clang). |
+| `SNITUN_CLIENT_FUZZ` | `OFF` | Build the libFuzzer targets (Clang). |
 
 As a subproject, with the parent's own Asio and libcrypto:
 
@@ -115,8 +119,14 @@ Only standalone Asio is supported, not Boost.Asio.
 
 - `tests/unit/`: the session against a test-side server codec with a manual clock, the
   same with every input split at random points, a check that the data path does not
-  allocate, and the client against a scripted server on the loopback interface.
-- `fuzz/`: a libFuzzer target for the session.
+  allocate, and the client against a scripted server on the loopback interface. CI runs
+  them under AddressSanitizer and UndefinedBehaviorSanitizer. The session has no threads
+  of its own; the client's name lookup does, so the client tests also run under
+  ThreadSanitizer.
+- `fuzz/`: libFuzzer targets for the session and the access list, with a small corpus
+  in `fuzz/corpus/`. `fuzz/CMakeLists.txt` says how to run them.
+- `bench/bench_session`: a micro benchmark of the session's data path without sockets,
+  for comparing two builds on one machine. It runs for about 15 s.
 - `tests/interop/`: the client against the reference Python server, which runs as a
   separate process. Needs Python 3.13 or newer:
 

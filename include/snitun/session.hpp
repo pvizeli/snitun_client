@@ -24,8 +24,8 @@ struct SessionConfig {
 };
 
 /// What a session reports to its driver. Callbacks run inside the session call
-/// that caused them. A callback may call `write`, `want_data`, `close`, `abort`,
-/// `stop`, `set_access_list` and the const functions. It must not call `feed`,
+/// that caused them. A callback may call `write`, `write_owned`, `want_data`,
+/// `close`, `abort`, `stop`, `set_access_list` and the const functions. It must not call `feed`,
 /// `next_batch`, `batch_written`, `on_time` or `transport_closed`, and it must
 /// not destroy the session.
 class SessionEvents {
@@ -33,7 +33,8 @@ class SessionEvents {
   /// The handshake answer is on its way; channels may follow.
   virtual void on_established() = 0;
   /// The server opened a channel. Return false to refuse it. The channel is
-  /// usable inside the call.
+  /// usable inside the call, so `on_writable` for it can arrive inside the
+  /// call. After a refusal nothing more is reported for it.
   virtual bool on_channel(ChannelId id, const Address& remote) = 0;
   /// Payload for an open channel. `data` is valid during the call. Data is
   /// delivered also after `want_data(id, false)`: the consumer must take it.
@@ -67,8 +68,9 @@ class Session {
   /// and IV size, protocol version.
   static std::error_code validate(const Credentials& credentials) noexcept;
 
-  /// Begins the handshake. The handshake must complete by `deadline`.
-  std::error_code start(TimePoint now, TimePoint deadline);
+  /// Begins the handshake, which must complete by `deadline`. Fails without
+  /// any callback if the credentials are unusable.
+  std::error_code start(TimePoint deadline);
 
   // --- transport input ---
 
@@ -103,9 +105,14 @@ class Session {
 
   // --- channels ---
 
-  /// Queues `data` (one copy). False: the channel is gone or closing.
+  /// Queues a copy of `data`. False: the channel is gone or closing.
   bool write(ChannelId id, std::span<const std::byte> data);
-  /// The consumer wants (`true`) or does not want (`false`) more data.
+  /// Queues `buffer` without copying it and releases it as `OwnedBuffer` says.
+  /// Worth it for large pieces; a small one is cheaper to copy.
+  bool write_owned(ChannelId id, OwnedBuffer buffer);
+  /// The consumer wants (`true`) or does not want (`false`) more data. What
+  /// arrives while it does not is still delivered and counts against
+  /// `Budgets::channel_input_limit` and `Budgets::input_limit`.
   void want_data(ChannelId id, bool wanted);
   /// Takes no more writes, sends what is queued, then closes the channel. What
   /// is still queued after `drain` is discarded.
@@ -126,12 +133,14 @@ class Session {
     std::uint64_t seed;
     std::size_t operator()(const WireId& id) const noexcept;
   };
+  /// One Data frame of the batch being written.
   struct Flight {
     std::uint32_t index;
     std::uint32_t generation;
     std::uint32_t size;
     Block* block;
   };
+  enum Pool : std::size_t { pool_large, pool_small, pool_carrier, pool_count };
   struct Ended {
     ChannelId id;
     std::error_code ec;
@@ -167,9 +176,12 @@ class Session {
   // output
   std::byte* put_header(const WireId& wire, std::uint8_t type, std::uint32_t size);
   bool random(std::byte* out, std::size_t size);
-  Block* take_block(std::size_t wanted);
+  Block* take_block(Pool pool);
   void recycle(Block* block) noexcept;
-  void free_blocks(Block* head) noexcept;
+  static void destroy(Block* block) noexcept;
+  Channel* accept_write(ChannelId id, std::size_t size);
+  void append(Channel& channel, Block* block) noexcept;
+  void enqueued(std::uint32_t index, std::size_t size);
 
   // channels
   Channel* find(ChannelId id) noexcept;
@@ -178,6 +190,8 @@ class Session {
   ChannelId handle(std::uint32_t index) const noexcept;
   void discard_queue(Channel& channel) noexcept;
   void leave_open(Channel& channel) noexcept;
+  void shed_input();
+  unsigned version() const noexcept { return credentials_.protocol_version; }
   void begin_close(std::uint32_t index, std::error_code ec);
   void release(std::uint32_t index);
   void sync_writable(std::uint32_t index);
@@ -204,8 +218,6 @@ class Session {
   TimePoint handshake_deadline_{};
   std::array<std::byte, 32> answer_{};
   bool answer_ready_ = false;
-  unsigned version_ = 0;
-  unsigned throttling_ = 0;
   void* encryptor_ = nullptr;
   void* decryptor_ = nullptr;
 
@@ -224,7 +236,6 @@ class Session {
   std::vector<Channel> channels_;
   std::vector<std::uint32_t> free_slots_;
   std::unordered_map<WireId, std::uint32_t, WireIdHash> by_wire_;
-  std::size_t live_ = 0;
   std::size_t draining_ = 0;
   TimePoint drain_min_{};
   WireId last_wire_{};
@@ -246,11 +257,8 @@ class Session {
   std::vector<Ended> ended_channels_;
   std::vector<std::byte> headers_;
   std::size_t headers_used_ = 0;
-  unsigned flight_large_frames_ = 0;
-  Block* free_large_ = nullptr;
-  Block* free_small_ = nullptr;
-  std::size_t free_large_count_ = 0;
-  std::size_t free_small_count_ = 0;
+  std::array<Block*, pool_count> free_blocks_{};
+  std::array<std::size_t, pool_count> free_count_{};
   std::array<std::byte, 256> random_pool_{};
   std::size_t random_left_ = 0;
 
@@ -259,8 +267,6 @@ class Session {
   bool ping_outstanding_ = false;
   TimePoint next_ping_{};
   TimePoint ping_deadline_{};
-  bool throttled_ = false;
-  TimePoint throttle_until_{};
 };
 
 }  // namespace snitun
