@@ -53,8 +53,7 @@ struct Echo final : snitun::SessionEvents {
 
 }  // namespace
 
-void echo_without_allocation(std::size_t frame_size, bool owned) {
-  const unsigned channels = 8;
+void echo_without_allocation(unsigned channels, std::size_t frame_size, bool owned) {
   {
     peer::Server server(harness::test_key(), harness::test_iv(), 2);
     Echo echo;
@@ -108,9 +107,17 @@ void echo_without_allocation(std::size_t frame_size, bool owned) {
 
 TEST(data_path_does_not_allocate) {
   for (const std::size_t frame_size : {std::size_t{200}, std::size_t{8192}, std::size_t{60'000}}) {
-    echo_without_allocation(frame_size, false);
-    echo_without_allocation(frame_size, true);
+    echo_without_allocation(8, frame_size, false);
+    echo_without_allocation(8, frame_size, true);
   }
+}
+
+// Every channel has a block queued at the same time. The session keeps up to
+// 4 MiB of free blocks per size: 1024 small ones, 64 large ones.
+TEST(data_path_does_not_allocate_with_many_channels) {
+  echo_without_allocation(1000, 200, false);
+  echo_without_allocation(1000, 200, true);
+  echo_without_allocation(60, 8192, false);
 }
 
 CHECK_MAIN()

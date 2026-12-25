@@ -103,7 +103,8 @@ total, however many channels it has.
 
 The defaults are in `snitun::Budgets` (`include/snitun/types.hpp`). What a session holds
 besides the queues is bounded too: at most `max_channels` channels, 1024 pending
-refusals, one ping, 16 pending pongs, and 16 free blocks per size.
+refusals, one ping, 16 pending pongs, and 4 MiB of free blocks per
+size (the session keeps blocks it has used, so that the data path does not allocate).
 
 ## What the session refuses
 

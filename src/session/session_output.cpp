@@ -9,6 +9,10 @@
 
 namespace snitun {
 
+namespace {
+constexpr std::array<std::size_t, 3> capacities{large_block, small_block, 0};  // by Session::Pool
+}
+
 Session::Channel* Session::accept_write(ChannelId id, std::size_t size) {
   Channel* channel = find(id);
   if (ended_ || channel == nullptr || channel->state != Channel::State::open) return nullptr;
@@ -86,7 +90,6 @@ bool Session::write_owned(ChannelId id, OwnedBuffer buffer) {
 }
 
 Session::Block* Session::take_block(Pool pool) {
-  static constexpr std::array<std::size_t, pool_count> capacities{large_block, small_block, 0};
   Block* block = free_blocks_[pool];
   if (block != nullptr) {
     free_blocks_[pool] = block->next;
@@ -103,8 +106,10 @@ Session::Block* Session::take_block(Pool pool) {
 /// Gives an owned buffer back to its owner and keeps the block for reuse.
 void Session::recycle(Block* block) noexcept {
   if (block->release != nullptr) std::exchange(block->release, nullptr)(block->owner);
+  static constexpr std::array<std::size_t, pool_count> most{max_free_bytes / large_block, max_free_bytes / small_block,
+                                                            max_free_carriers};
   const Pool pool = block->capacity == large_block ? pool_large : block->capacity == 0 ? pool_carrier : pool_small;
-  if (free_count_[pool] == max_free_blocks) {
+  if (free_count_[pool] == most[pool]) {
     ::operator delete(block);
     return;
   }

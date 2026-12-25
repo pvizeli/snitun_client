@@ -28,7 +28,12 @@ inline constexpr std::size_t max_token_size = 2048;
 inline constexpr std::uint32_t max_inbound_payload = 4 * 1024 * 1024;
 inline constexpr std::size_t large_block = 64 * 1024;
 inline constexpr std::size_t small_block = 4 * 1024;
-inline constexpr std::size_t max_free_blocks = 16;  // per pool
+// Free blocks kept per size, as bytes: 1024 small blocks, 64 large ones. A
+// block beyond that goes back to the allocator, which is slow when it happens
+// for every write: with fewer, many channels writing at once made each write
+// cost a trip to the kernel.
+inline constexpr std::size_t max_free_bytes = 4 * 1024 * 1024;
+inline constexpr std::size_t max_free_carriers = 1024;
 inline constexpr std::size_t max_frame = 64 * 1024;
 inline constexpr std::size_t max_batch_bytes = 256 * 1024;
 inline constexpr std::size_t max_batch_buffers = 64;
