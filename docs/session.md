@@ -99,7 +99,15 @@ forgets the count at `want_data(id, true)`.
 
 Both limits are 64 MiB by default: what a correct server can have in flight on a fast
 link stays far below it, and one tunnel cannot make its consumers hold more than that in
-total, however many channels it has.
+total, however many channels it has. On protocol version 0 both defaults are 256 MiB:
+`want_data(id, false)` puts nothing on the wire there, so the limit is all that ends an
+upload whose consumer cannot keep up, and it should not end one that merely stalls for a
+moment. A limit that is set in `Budgets` (not 0) applies on every version.
+
+The two defaults are equal, so that one channel alone can use the whole budget and
+several share it. The consumer holds what the session counts: when a channel is closed
+for one of these limits, the consumer has to drop its backlog, or the limits bound
+nothing.
 
 The defaults are in `snitun::Budgets` (`include/snitun/types.hpp`). What a session holds
 besides the queues is bounded too: at most `max_channels` channels, 1024 pending

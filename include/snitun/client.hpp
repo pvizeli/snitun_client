@@ -54,7 +54,8 @@ class Channel {
   /// buffers; a small piece is cheaper to copy.
   bool write_owned(OwnedBuffer buffer);
   /// Tells the server to stop (`false`) or go on (`true`) sending. Data already
-  /// on its way still arrives and must be taken.
+  /// on its way still arrives and must be taken. On protocol version 0 nothing
+  /// is sent, because that version cannot tell the server; see docs/client.md.
   void want_data(bool wanted);
   /// Sends what is queued, bounded by `Options::drain_timeout`, then closes.
   void close();

@@ -74,11 +74,18 @@ struct Budgets {
   std::size_t output_high = 32 * 1024 * 1024;      ///< every producer told to stop
   std::size_t output_low = 16 * 1024 * 1024;       ///< every producer told to go on
   /// Data that may still arrive for one channel after its consumer said stop.
-  /// Beyond it the channel is closed.
-  std::size_t channel_input_limit = 64 * 1024 * 1024;
+  /// Beyond it the channel is closed. 0 stands for the default of the protocol
+  /// version: 64 MiB, and 256 MiB on version 0, which cannot tell the server to
+  /// stop.
+  std::size_t channel_input_limit = 0;
   /// The same, summed over all channels whose consumers said stop. Beyond it
-  /// the channel with the largest share is closed, until the sum fits.
-  std::size_t input_limit = 64 * 1024 * 1024;
+  /// the channel with the largest share is closed, until the sum fits. 0 stands
+  /// for the default, which is the default of `channel_input_limit`: one
+  /// channel alone may use the whole budget, several share it.
+  std::size_t input_limit = 0;
+
+  static constexpr std::size_t default_input_limit = 64 * 1024 * 1024;
+  static constexpr std::size_t default_input_limit_v0 = 256 * 1024 * 1024;
 };
 
 struct Stats {

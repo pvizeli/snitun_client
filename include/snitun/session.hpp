@@ -103,6 +103,8 @@ class Session {
   void stop();
   bool ended() const noexcept { return ended_; }
   bool established() const noexcept { return established_; }
+  /// The protocol version of the credentials: 0, 1 or 2.
+  unsigned version() const noexcept { return credentials_.protocol_version; }
   /// Applies to channels opened from now on. Empty: every caller is admitted.
   /// False, and nothing changes, if the list is not valid.
   bool set_access_list(std::optional<AccessList> list);
@@ -124,6 +126,11 @@ class Session {
   /// The consumer wants (`true`) or does not want (`false`) more data. What
   /// arrives while it does not is still delivered and counts against
   /// `Budgets::channel_input_limit` and `Budgets::input_limit`.
+  ///
+  /// On protocol versions 1 and 2 the server is told with a `Pause` or
+  /// `Resume` frame. Version 0 has neither: there the call puts nothing on the
+  /// wire, the server keeps sending, and the two limits are all that bounds
+  /// what the consumer has to hold.
   void want_data(ChannelId id, bool wanted);
   /// Takes no more writes, sends what is queued, then closes the channel. What
   /// is still queued after `drain` is discarded.
@@ -214,7 +221,6 @@ class Session {
   void discard_queue(Channel& channel) noexcept;
   void leave_open(Channel& channel) noexcept;
   void shed_input();
-  unsigned version() const noexcept { return credentials_.protocol_version; }
   void begin_close(std::uint32_t index, std::error_code ec);
   void release(std::uint32_t index);
   void sync_writable(std::uint32_t index);

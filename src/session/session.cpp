@@ -19,6 +19,11 @@ std::uint64_t hash_channel_id(const std::byte* id, std::uint64_t seed) noexcept 
 
 Session::Session(const SessionConfig& config, Credentials credentials, const Crypto& crypto, SessionEvents& events)
     : config_(config), credentials_(std::move(credentials)), crypto_(crypto), events_(events) {
+  // The limits that were left at 0 take the default of the protocol version.
+  const std::size_t input_default = version() == 0 ? Budgets::default_input_limit_v0 : Budgets::default_input_limit;
+  if (config_.budgets.channel_input_limit == 0) config_.budgets.channel_input_limit = input_default;
+  if (config_.budgets.input_limit == 0) config_.budgets.input_limit = input_default;
+
   headers_.resize(max_batch_headers * header_size);
   buffers_.reserve(max_batch_buffers);
   flight_.reserve(max_batch_buffers / 2);

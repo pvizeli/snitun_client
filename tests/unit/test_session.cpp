@@ -1003,8 +1003,7 @@ TEST(consumer_stop_sends_pause_and_opposite_changes_cancel) {
 TEST(what_is_in_flight_after_a_pause_fits_the_default_budget) {
   // A peer that honours Pause had already sent this much when the Pause
   // reached it. 4 MiB, the earlier default, closed such channels.
-  CHECK(snitun::Budgets{}.channel_input_limit == 64u * 1024 * 1024);
-  CHECK(snitun::Budgets{}.input_limit == 64u * 1024 * 1024);
+  CHECK(snitun::Budgets::default_input_limit == 64u * 1024 * 1024);
   Harness h(1);
   h.handshake();
   const auto id = h.open(1);
@@ -1022,6 +1021,72 @@ TEST(what_is_in_flight_after_a_pause_fits_the_default_budget) {
   h.feed(h.server.data(make_id(1), peer::pattern(100)));
   CHECK(h.received[Harness::key(id)].size() == 16u * 1024 * 1024 + 100);
   CHECK(h.closed.empty());
+}
+
+TEST(default_input_limit_follows_the_protocol_version) {
+  const Bytes piece(4 * 1024 * 1024);
+  struct Case {
+    unsigned version;
+    int pieces;  // of 4 MiB, up to the limit
+  };
+  for (const Case c : {Case{0, 64}, Case{1, 16}, Case{2, 16}}) {
+    Harness h(c.version);
+    h.keep_data = false;
+    h.handshake();
+    CHECK(h.session->version() == c.version);
+    const auto id = h.open(1);
+    h.session->want_data(id, false);
+    for (int i = 0; i < c.pieces; ++i) h.feed(h.server.data(make_id(1), piece));
+    h.flush();
+    CHECK(h.closed.empty());
+    h.feed(h.server.data(make_id(1), peer::pattern(1)));
+    h.flush();
+    CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
+  }
+}
+
+TEST(configured_input_limit_wins_on_version_0) {
+  Harness h(0, small_budgets());
+  h.handshake();
+  const auto id = h.open(1);
+  h.session->want_data(id, false);
+  h.feed(h.server.data(make_id(1), peer::pattern(5000)));
+  h.flush();
+  CHECK(h.closed.empty());
+  h.feed(h.server.data(make_id(1), peer::pattern(1)));
+  h.flush();
+  CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
+}
+
+TEST(several_slow_consumers_below_their_own_limit_share_the_total) {
+  // Version 0, four uploads into consumers that all said stop: 30 MiB each is
+  // far below the limit of a channel and together below the total.
+  Harness h(0);
+  h.keep_data = false;
+  h.handshake();
+  std::vector<snitun::ChannelId> ids;
+  for (unsigned n = 0; n < 9; ++n) {
+    ids.push_back(h.open(n));
+    h.session->want_data(ids.back(), false);
+  }
+  const Bytes piece(3 * 1024 * 1024);
+  for (int round = 0; round < 10; ++round) {
+    for (unsigned n = 0; n < 4; ++n) h.feed(h.server.data(make_id(n), piece));
+  }
+  h.flush();
+  CHECK(h.closed.empty());
+  CHECK(h.received_bytes == 120u * 1024 * 1024);
+
+  // Nine such channels do not fit into 256 MiB: the ninth to cross the line
+  // costs one of them its channel, not the tunnel and not the others.
+  for (int round = 0; round < 10; ++round) {
+    for (unsigned n = 4; n < 9; ++n) h.feed(h.server.data(make_id(n), piece));
+  }
+  h.flush();
+  CHECK(!h.end);
+  CHECK(h.closed.size() == 1);
+  CHECK(h.closed.begin()->second == errc::input_overflow);
+  CHECK(h.session->stats().channels_open == 8);
 }
 
 TEST(peer_that_keeps_sending_costs_the_slow_consumer_its_channel_only) {

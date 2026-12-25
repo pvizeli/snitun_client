@@ -75,8 +75,11 @@ struct Harness : snitun::SessionEvents {
   }
   void on_data(snitun::ChannelId id, std::span<const std::byte> data) noexcept override {
     CHECK(!closed.contains(key(id)));
-    Bytes& all = received[key(id)];
-    all.insert(all.end(), data.begin(), data.end());
+    if (keep_data) {
+      Bytes& all = received[key(id)];
+      all.insert(all.end(), data.begin(), data.end());
+    }
+    received_bytes += data.size();
     ++data_calls;
     if (data_hook) data_hook(id, data);
   }
@@ -195,6 +198,8 @@ struct Harness : snitun::SessionEvents {
   std::map<std::uint64_t, std::error_code> closed;
   std::optional<std::error_code> end;
   std::size_t data_calls = 0;
+  std::size_t received_bytes = 0;
+  bool keep_data = true;  // false for tests that move hundreds of megabytes
   std::size_t last_buffers = 0;
 
   std::function<void()> established_hook;

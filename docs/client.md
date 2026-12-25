@@ -104,8 +104,7 @@ must still take what arrives afterwards:
   Then the data keeps coming.
 
 The client counts what arrives for a channel after `want_data(false)` and forgets the
-count at `want_data(true)`. Two limits apply, both 64 MiB by default
-(`Options::budgets`):
+count at `want_data(true)`. Two limits apply (`Options::budgets`):
 
 - `channel_input_limit`, per channel: the channel is closed with `channel_overflow`.
 - `input_limit`, over all channels: the channel with the largest count is closed with
@@ -113,9 +112,23 @@ count at `want_data(true)`. Two limits apply, both 64 MiB by default
   cost their own channels, not those of the others, and a consumer that never says stop
   is never closed for this.
 
+Both are 64 MiB by default. On protocol version 0 both are 256 MiB, because there the
+limit is the only thing that ends an upload its consumer cannot keep up with: the
+server cannot be told to stop, so the handler holds the whole backlog, and the upload
+fails once the backlog reaches the limit. A limit you set yourself applies on every
+version.
+
+The two defaults are equal on purpose. One slow channel alone may use the whole budget;
+several slow channels share it, so on version 0 four of them can hold 64 MiB each, or
+eight of them 32 MiB each. What the tunnel can make your process hold is the total,
+however many channels it has.
+
 The limits bound what your handlers have to hold; the client itself does not buffer
-input. Lower them if 64 MiB per tunnel is too much for your process, and expect slow
-consumers to lose their channel earlier then.
+input. That only works if a handler lets go of its backlog when its channel is closed:
+`on_close` with `channel_overflow` or `input_overflow` means "drop what you have queued
+for the consumer and close it", not "finish delivering it". Lower the limits if the
+default is too much for your process, and expect slow consumers to lose their channel
+earlier then.
 
 ## Access list
 
