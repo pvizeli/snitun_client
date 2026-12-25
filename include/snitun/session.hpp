@@ -110,7 +110,10 @@ class Session {
 
   /// Queues a copy of `data`, all of it or nothing. False: the channel is gone
   /// or closing. That includes a write for which there is no memory: it closes
-  /// the channel with `std::errc::not_enough_memory`.
+  /// the channel with `std::errc::not_enough_memory`, and a write that does not
+  /// fit below `Budgets::channel_output_limit`, which closes it with
+  /// `errc::channel_output_limit`: a producer that has more than that writes it
+  /// in pieces and waits for `on_writable(id, true)` in between.
   bool write(ChannelId id, std::span<const std::byte> data);
   /// Queues `buffer` without copying it and releases it as `OwnedBuffer` says.
   /// Worth it for large pieces; a small one is cheaper to copy. False as for
@@ -138,7 +141,8 @@ class Session {
   struct Flight {
     std::uint32_t index;
     std::uint32_t generation;
-    std::uint32_t size;
+    std::uint32_t size;    // payload
+    std::uint32_t charge;  // payload plus the overhead of a block this frame finishes
     Block* block;
   };
   enum Pool : std::size_t { pool_large, pool_small, pool_carrier, pool_count };

@@ -1501,6 +1501,59 @@ TEST(producers_go_on_when_the_blocking_output_is_discarded) {
   }
 }
 
+TEST(alternating_small_copies_and_owned_pieces_count_the_memory_they_hold) {
+  Harness h(1);
+  h.handshake();
+  const auto id = h.open(1);
+  static const std::byte one{1};
+  // Each pair holds a 4 KiB block for two bytes of payload.
+  std::size_t pairs = 0;
+  std::size_t stopped_at = 0;
+  while (pairs < 100'000 && h.session->write(id, {&one, 1}) &&
+         h.session->write_owned(id, {&one, 1, nullptr, nullptr})) {
+    ++pairs;
+    if (stopped_at == 0 && h.has_log("writable 0 no")) stopped_at = pairs;
+  }
+  CHECK(stopped_at != 0);
+  CHECK(stopped_at <= 64);  // the high-water mark is 256 KiB
+  CHECK(pairs <= 256);      // and the limit 1 MiB
+  h.flush();
+  CHECK(h.closed[Harness::key(id)] == errc::channel_output_limit);
+}
+
+TEST(overhead_of_owned_pieces_is_given_back_when_they_are_written) {
+  // If the charge for overhead leaked, the channel would stop being writable.
+  Harness h(1);
+  h.handshake();
+  const auto id = h.open(1);
+  static const std::byte one{1};
+  for (int round = 0; round < 2000; ++round) {
+    for (int i = 0; i < 20; ++i) {
+      REQUIRE(h.session->write(id, {&one, 1}));
+      REQUIRE(h.session->write_owned(id, {&one, 1, nullptr, nullptr}));
+    }
+    h.flush();
+  }
+  CHECK(!h.has_log("writable 0 no"));
+  CHECK(h.closed.empty());
+  CHECK(h.session->stats().bytes_sent == 2000u * 40u);
+  // The same when the pieces are discarded instead of written.
+  for (int round = 0; round < 2000; ++round) {
+    const auto other = h.open(100 + static_cast<unsigned>(round));
+    for (int i = 0; i < 20; ++i) {
+      REQUIRE(h.session->write(other, {&one, 1}));
+      REQUIRE(h.session->write_owned(other, {&one, 1, nullptr, nullptr}));
+    }
+    if (round % 2 == 0) REQUIRE(h.begin_write());  // part of it is in flight when it is discarded
+    h.session->abort(other);
+    if (round % 2 == 0) h.session->batch_written(h.now);
+    h.flush();
+  }
+  CHECK(!h.has_log("writable 0 no"));
+  REQUIRE(h.session->write(id, peer::pattern(200'000)));
+  CHECK(!h.has_log("writable 0 no"));  // output_high (32 MiB) would be long reached
+}
+
 TEST(on_writable_waits_until_the_channel_is_accepted) {
   Harness h(1, small_budgets());
   h.handshake();

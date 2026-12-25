@@ -64,6 +64,10 @@ struct Session::Block {
   std::size_t read;   // sent or in flight up to here
   std::size_t write;  // filled up to here
   std::size_t capacity;
+  // Memory this block holds beyond its payload, counted against the output
+  // budgets like payload: the bookkeeping of a carrier, and the unused rest of
+  // a pooled block that can no longer be filled because a carrier follows it.
+  std::size_t overhead;
   // The driver's write reads from a block with frames in flight, so such a
   // block is never freed: it is detached from its queue and freed when the
   // batch is written.
@@ -100,7 +104,9 @@ struct Session::Channel {
   bool in_control = false;  // same
   Block* head = nullptr;
   Block* tail = nullptr;
-  std::size_t queued = 0;  // bytes not yet written, including those in flight
+  // What the queue is charged with and has not yet written, including what
+  // is in flight: payload plus the overhead of its blocks.
+  std::size_t queued = 0;
   std::size_t flight = 0;
   std::size_t unwanted = 0;  // received since the consumer said stop
   TimePoint drain_deadline{};

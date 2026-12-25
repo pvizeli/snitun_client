@@ -93,7 +93,15 @@ bool Session::write(ChannelId id, std::span<const std::byte> data) {
 
 bool Session::write_owned(ChannelId id, OwnedBuffer buffer) {
   Scope scope(*this);
-  Channel* channel = accept_write(id, buffer.size);
+  // An owned buffer ends the block before it: what is left of that block
+  // stays unused, and with small pieces that is most of it. So it is counted,
+  // or alternating small copies and owned pieces would hold many times the
+  // budget.
+  Channel* channel = find(id);
+  Block* sealed = channel != nullptr ? channel->tail : nullptr;
+  const std::size_t waste = sealed != nullptr ? sealed->room() : 0;
+  const std::size_t cost = buffer.size + sizeof(Block) + waste;
+  channel = buffer.size != 0 ? accept_write(id, cost) : accept_write(id, 0);
   if (channel == nullptr || buffer.size == 0) {
     if (buffer.release != nullptr) buffer.release(buffer.owner);
     return channel != nullptr;
@@ -108,8 +116,10 @@ bool Session::write_owned(ChannelId id, OwnedBuffer buffer) {
   carrier->write = buffer.size;
   carrier->release = buffer.release;
   carrier->owner = buffer.owner;
+  carrier->overhead = sizeof(Block);
+  if (sealed != nullptr) sealed->overhead += waste;
   append(*channel, carrier);
-  enqueued(id.index, buffer.size);
+  enqueued(id.index, cost);
   return true;
 }
 
@@ -260,8 +270,10 @@ std::span<const ConstBuffer> Session::next_batch(TimePoint now) {
     const auto size = static_cast<std::uint32_t>(std::min(block->write - block->read, max_frame));
     std::byte* header = put_header(channel.wire, type_data, size);
     if (header == nullptr) return {};
-    flight_.push_back({index, channel.generation, size, block});
-    channel.flight += size;
+    const bool finishes = block->read + size == block->write;
+    const auto charge = static_cast<std::uint32_t>(size + (finishes ? block->overhead : 0));
+    flight_.push_back({index, channel.generation, size, charge, block});
+    channel.flight += charge;
     buffers_.push_back({header, header_size});
     buffers_.push_back({block->bytes + block->read, size});
     bytes += size;
@@ -318,12 +330,12 @@ void Session::batch_written(TimePoint now) {
 
   // State first, callbacks afterwards.
   for (const Flight& flight : flight_) {
-    output_held_ -= flight.size;
+    output_held_ -= flight.charge;
     stats_.bytes_sent += flight.size;
     Channel& channel = channels_[flight.index];
     if (channel.generation != flight.generation) continue;
-    channel.queued -= flight.size;
-    channel.flight -= flight.size;
+    channel.queued -= flight.charge;
+    channel.flight -= flight.charge;
     if (channel.high && channel.queued <= config_.budgets.channel_output_low) channel.high = false;
   }
   ended_channels_.clear();

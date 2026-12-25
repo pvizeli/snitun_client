@@ -63,7 +63,10 @@ struct ChannelId {
   friend bool operator==(const ChannelId&, const ChannelId&) = default;
 };
 
-/// Memory bounds. All values are bytes. See docs/session.md.
+/// Memory bounds. All values are bytes. The output values count what a queue
+/// holds: the payload, the bookkeeping of each owned buffer, and the part of a
+/// block that stays unused because an owned buffer follows it. See
+/// docs/session.md.
 struct Budgets {
   std::size_t channel_output_high = 256 * 1024;    ///< producer told to stop
   std::size_t channel_output_low = 64 * 1024;      ///< producer told to go on
