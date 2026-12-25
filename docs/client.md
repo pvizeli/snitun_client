@@ -124,6 +124,13 @@ only the listed networks, or all but the listed ones. A refused caller's channel
 closed before `on_channel` is asked. A channel whose declared address is `0.0.0.0` or
 `::` is always refused.
 
+- An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) stands for the IPv4 address it holds,
+  as a caller and in a network.
+- `Network::make(address, prefix_length)` returns nothing for a prefix longer than the
+  address (33 for IPv4). A list with such a network is not valid:
+  `set_access_list()` returns false and keeps the list it has. A `block` list with a
+  mistyped entry would otherwise admit everyone.
+
 ## With coroutines
 
 The client uses callbacks. To await `connect()`, wrap it with Asio's `async_initiate`:

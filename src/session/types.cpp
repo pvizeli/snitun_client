@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -93,19 +94,59 @@ bool Address::is_unspecified() const noexcept {
                      [](std::uint8_t b) { return b == 0; });
 }
 
+namespace {
+
+constexpr unsigned mapped_prefix = 96;  // ::ffff:0:0/96
+
+bool is_mapped(const Address& address) noexcept {
+  static constexpr std::array<std::uint8_t, 12> prefix{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+  return address.family == Address::Family::v6 && std::memcmp(address.bytes.data(), prefix.data(), prefix.size()) == 0;
+}
+
+Address unmapped(const Address& address) noexcept {
+  Address out;
+  std::memcpy(out.bytes.data(), address.bytes.data() + mapped_prefix / 8, 4);
+  return out;
+}
+
+}  // namespace
+
+std::optional<Network> Network::make(const Address& address, unsigned prefix_length) noexcept {
+  Network network;
+  network.address = address;
+  network.prefix_length = prefix_length;
+  if (!network.valid()) return std::nullopt;
+  return network;
+}
+
+bool Network::valid() const noexcept { return prefix_length <= (address.family == Address::Family::v4 ? 32U : 128U); }
+
 bool Network::contains(const Address& candidate) const noexcept {
-  if (candidate.family != address.family) return false;
-  const unsigned width = address.family == Address::Family::v4 ? 32 : 128;
-  if (prefix_length > width) return false;
-  const unsigned whole = prefix_length / 8;
-  if (std::memcmp(address.bytes.data(), candidate.bytes.data(), whole) != 0) return false;
-  const unsigned rest = prefix_length % 8;
+  if (!valid()) return false;
+  // Both sides in their IPv4 form where they have one.
+  Address network = address;
+  unsigned length = prefix_length;
+  if (is_mapped(network) && length >= mapped_prefix) {
+    network = unmapped(network);
+    length -= mapped_prefix;
+  }
+  const Address caller = is_mapped(candidate) ? unmapped(candidate) : candidate;
+
+  if (caller.family != network.family) return false;
+  const unsigned whole = length / 8;
+  if (std::memcmp(network.bytes.data(), caller.bytes.data(), whole) != 0) return false;
+  const unsigned rest = length % 8;
   if (rest == 0) return true;
   const auto mask = static_cast<std::uint8_t>(0xFFu << (8 - rest));
-  return ((address.bytes[whole] ^ candidate.bytes[whole]) & mask) == 0;
+  return ((network.bytes[whole] ^ caller.bytes[whole]) & mask) == 0;
+}
+
+bool AccessList::valid() const noexcept {
+  return std::all_of(networks.begin(), networks.end(), [](const Network& network) { return network.valid(); });
 }
 
 bool AccessList::permits(const Address& candidate) const noexcept {
+  if (!valid()) return false;
   const bool listed = std::any_of(networks.begin(), networks.end(),
                                   [&](const Network& network) { return network.contains(candidate); });
   return action == Action::allow ? listed : !listed;

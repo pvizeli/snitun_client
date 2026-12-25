@@ -390,11 +390,13 @@ void Client::stop() {
   if (const std::shared_ptr<Attempt> attempt = impl_->current) attempt->shutdown();
 }
 
-void Client::set_access_list(std::optional<AccessList> list) {
+bool Client::set_access_list(std::optional<AccessList> list) {
+  if (list && !list->valid()) return false;
   impl_->access = std::move(list);
   if (impl_->current != nullptr && impl_->current->session != nullptr) {
     impl_->current->session->set_access_list(impl_->access);
   }
+  return true;
 }
 
 bool Client::connected() const noexcept { return impl_->current != nullptr && impl_->current->connected; }

@@ -103,7 +103,9 @@ class Session {
   void stop();
   bool ended() const noexcept { return ended_; }
   bool established() const noexcept { return established_; }
-  void set_access_list(std::optional<AccessList> list);
+  /// Applies to channels opened from now on. Empty: every caller is admitted.
+  /// False, and nothing changes, if the list is not valid.
+  bool set_access_list(std::optional<AccessList> list);
   Stats stats() const noexcept { return stats_; }
 
   // --- channels ---

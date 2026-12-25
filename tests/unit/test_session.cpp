@@ -390,6 +390,65 @@ TEST(channel_limit_counts_closing_channels) {
   CHECK(h.channels[2].generation != a.generation);
 }
 
+TEST(mapped_ipv4_address_stands_for_the_ipv4_address) {
+  snitun::Network ten;
+  ten.address.bytes = {10, 0, 0, 0};
+  ten.prefix_length = 8;
+  snitun::Address mapped;
+  mapped.family = snitun::Address::Family::v6;
+  mapped.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 1, 2, 3};
+  CHECK(ten.contains(mapped));
+  mapped.bytes[12] = 11;
+  CHECK(!ten.contains(mapped));
+
+  // A network written in the mapped form covers IPv4 callers too.
+  snitun::Network mapped_ten;
+  mapped_ten.address.family = snitun::Address::Family::v6;
+  mapped_ten.address.bytes = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 0, 0, 0};
+  mapped_ten.prefix_length = 104;
+  snitun::Address plain;
+  plain.bytes = {10, 9, 9, 9};
+  CHECK(mapped_ten.contains(plain));
+  plain.bytes[0] = 11;
+  CHECK(!mapped_ten.contains(plain));
+
+  // An IPv6 network that is wider than the mapped range stays an IPv6 network.
+  snitun::Network everything6;
+  everything6.address.family = snitun::Address::Family::v6;
+  plain.bytes = {10, 9, 9, 9};
+  CHECK(!everything6.contains(plain));
+}
+
+TEST(access_list_with_an_impossible_prefix_admits_nobody) {
+  snitun::Address ten;
+  ten.bytes = {10, 0, 0, 0};
+  CHECK(snitun::Network::make(ten, 32).has_value());
+  CHECK(!snitun::Network::make(ten, 33).has_value());
+  snitun::Address six;
+  six.family = snitun::Address::Family::v6;
+  CHECK(snitun::Network::make(six, 128).has_value());
+  CHECK(!snitun::Network::make(six, 129).has_value());
+
+  snitun::AccessList list;
+  list.action = snitun::AccessList::Action::block;
+  list.networks.push_back(*snitun::Network::make(ten, 8));
+  snitun::Address other;
+  other.bytes = {192, 0, 2, 1};
+  CHECK(list.valid());
+  CHECK(list.permits(other));
+  list.networks[0].prefix_length = 33;  // a mistyped entry in a block list
+  CHECK(!list.valid());
+  CHECK(!list.permits(other));
+
+  // The session keeps the list it has.
+  Harness h(1);
+  h.handshake();
+  CHECK(h.session->set_access_list(snitun::AccessList{snitun::AccessList::Action::allow, {}}));
+  CHECK(!h.session->set_access_list(list));
+  h.feed(h.server.open4(make_id(1), 192, 0, 2, 1));
+  CHECK(h.channels.empty());  // still the empty allow list
+}
+
 TEST(burst_of_refused_callers_does_not_end_the_tunnel) {
   Harness h(1);
   h.handshake();

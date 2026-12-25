@@ -150,7 +150,11 @@ void Session::transport_closed() {
   fail(established_ ? errc::connection_lost : errc::handshake_closed);
 }
 
-void Session::set_access_list(std::optional<AccessList> list) { access_ = std::move(list); }
+bool Session::set_access_list(std::optional<AccessList> list) {
+  if (list && !list->valid()) return false;
+  access_ = std::move(list);
+  return true;
+}
 
 void Session::establish(TimePoint now) {
   established_ = true;

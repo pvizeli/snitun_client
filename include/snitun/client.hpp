@@ -125,7 +125,8 @@ class Client {
   /// that is still queued is discarded. Does nothing if there is neither.
   void stop();
   /// Applies to channels opened from now on. Empty: every caller is admitted.
-  void set_access_list(std::optional<AccessList> list);
+  /// False, and nothing changes, if the list is not valid (see `AccessList`).
+  bool set_access_list(std::optional<AccessList> list);
   bool connected() const noexcept;
   Stats stats() const noexcept;
 
