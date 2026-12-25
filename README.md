@@ -7,7 +7,8 @@ for the client's hostname, as channels over that one connection.
 It works with any server that follows the SniTun protocol, versions 0, 1 and 2, with the
 `aes-cbc` cipher.
 
-Status: **in development, no release yet.** The API can still change.
+Status: **in development, not released.** The API can still change;
+[`CHANGELOG.md`](CHANGELOG.md) lists what changed.
 
 ## Two libraries
 
@@ -19,7 +20,8 @@ Status: **in development, no release yet.** The API can still change.
 - [`docs/client.md`](docs/client.md): using the client, with a complete example.
 - [`docs/session.md`](docs/session.md): driving a session yourself, the callback rules
   and the memory bounds.
-- The headers in `include/snitun/` document each call.
+- The headers in `include/snitun/` document each call. `snitun/version.hpp` has the
+  version.
 
 ## Example
 
@@ -78,7 +80,8 @@ cmake --build build
 ctest --test-dir build
 ```
 
-CMake 3.24 or newer. OpenSSL is found with `find_package(OpenSSL)`. Asio is taken from a
+CMake 3.24 or newer. Built on its own without `CMAKE_BUILD_TYPE`, the project uses
+`Release`. OpenSSL is found with `find_package(OpenSSL)`. Asio is taken from a
 package that provides `asio::asio` if there is one; otherwise version 1.40.0 is
 downloaded and checked against a pinned hash.
 
@@ -87,7 +90,7 @@ downloaded and checked against a pinned hash.
 | `SNITUN_CLIENT_BUILD_CLIENT` | `ON` | Build `snitun_client::client`. `OFF` leaves the session, which needs neither Asio nor libcrypto. |
 | `SNITUN_CLIENT_ASIO_TARGET` | empty | An existing target that provides standalone Asio. |
 | `SNITUN_CLIENT_CRYPTO_TARGET` | empty | An existing target that provides the OpenSSL EVP API. |
-| `SNITUN_CLIENT_BUILD_TESTS` | `ON` at top level | Tests, the example, the benchmark and `snitun_forward`. |
+| `SNITUN_CLIENT_BUILD_TESTS` | `ON` at top level | Tests, the example, the benchmark and `snitun_forward`. They need libcrypto, also the session's, so they are built only together with the client. |
 | `SNITUN_CLIENT_INSTALL` | `ON` at top level | Install rules. |
 | `SNITUN_CLIENT_WERROR` | `OFF` | Warnings are errors. |
 | `SNITUN_CLIENT_SANITIZE` | empty | Sanitizers for the whole build, for example `address,undefined`. |
@@ -126,7 +129,8 @@ Only standalone Asio is supported, not Boost.Asio.
 - `fuzz/`: libFuzzer targets for the session and the access list, with a small corpus
   in `fuzz/corpus/`. `fuzz/CMakeLists.txt` says how to run them.
 - `bench/bench_session`: a micro benchmark of the session's data path without sockets,
-  for comparing two builds on one machine. It runs for about 15 s.
+  for comparing two builds on one machine, with 1 to 1000 open channels. It runs for
+  about 40 s.
 - `tests/interop/`: the client against the reference Python server, which runs as a
   separate process. Needs Python 3.13 or newer:
 

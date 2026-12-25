@@ -98,6 +98,13 @@ refuses it after the handshake.
 No callback may throw, neither these nor the `std::function` ones given to the client:
 they are called from `noexcept` code and an exception ends the program.
 
+Running out of memory: a `write` or `write_owned` that finds no memory returns false and
+closes that channel with `std::errc::not_enough_memory`; the tunnel goes on. The client
+itself allocates in a few more places (the state of an asynchronous operation, the
+handler object a channel callback returns, a `std::function`). If one of those fails,
+the exception leaves through `io_context::run()` or ends the program, depending on where
+it happens; the client does not try to continue from it.
+
 - `write(data)` queues a copy.
 - `write_owned(buffer)` queues your memory without copying it and calls
   `buffer.release(buffer.owner)` exactly once: when the bytes were written, when they are

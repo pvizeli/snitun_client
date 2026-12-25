@@ -51,7 +51,10 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
       : impl(std::move(owner)), id(number), resolver(impl->executor), socket(impl->executor), timer(impl->executor) {}
 
   // Counts session calls on the stack. Output is written when the outermost
-  // one returns, so everything a callback queued goes out as one batch.
+  // one returns, so everything a callback queued goes out as one batch. The
+  // session counts its own calls the same way for its own deferred work; the
+  // two stay separate because this one ends with socket I/O, which the
+  // session does not know about.
   struct Call {
     explicit Call(Attempt& attempt) noexcept : attempt_(attempt) { ++attempt_.depth; }
     ~Call() { --attempt_.depth; }

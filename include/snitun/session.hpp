@@ -300,6 +300,9 @@ class Session {
   std::vector<Flight> flight_;
   std::vector<std::uint32_t> flight_closes_;
   std::vector<ConstBuffer> buffers_;
+  // Scratch list of the channels whose on_close is due, used by both
+  // `batch_written` and `teardown`. The two never overlap: teardown runs when
+  // the outermost call returns, after `batch_written` has emptied the list.
   std::vector<Ended> ended_channels_;
   std::vector<std::byte> headers_;
   std::size_t headers_used_ = 0;
