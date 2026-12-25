@@ -291,7 +291,9 @@ TEST(close_flushes_and_abort_discards) {
   second.channel.want_data(true);
   second.channel.abort();
   REQUIRE(run_until(f.io, [&] { return second.closed.has_value(); }));
-  CHECK(f.server.count(peer::type_close) == 2);
+  // The client reports the close when its write completed; the server may not
+  // have read it yet.
+  REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_close) == 2; }));
   // Outside a callback a call is written at once, so the Pause went out. The
   // Resume was still waiting when the channel was aborted: Close replaces it.
   CHECK(f.server.count(peer::type_pause) == 1);
@@ -343,7 +345,10 @@ TEST(connect_failures_before_the_handshake) {
     CHECK(*result == errc::connect_failed);
   }
   {
-    options.host = "not a host name";
+    // A reserved top-level domain (RFC 6761): the lookup fails without a long
+    // wait on every platform, also where a single-label name is tried by
+    // other means first.
+    options.host = "snitun-client-test.invalid";
     snitun::Client client(io.get_executor(), options);
     std::optional<std::error_code> result;
     client.connect(harness::credentials(1), [&](std::error_code ec) { result = ec; });
