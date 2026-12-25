@@ -10,6 +10,7 @@
 
 #include "harness.hpp"
 #include "session/internal.hpp"
+#include "snitun/version.hpp"
 
 using harness::Harness;
 using peer::Bytes;
@@ -2007,6 +2008,16 @@ TEST(secret_is_move_only_and_cleared) {
   CHECK(a.empty() && a.bytes().data() == nullptr);
   CHECK(!std::is_copy_constructible_v<snitun::Secret>);
   CHECK(!std::is_copy_constructible_v<snitun::Credentials>);
+}
+
+TEST(the_version_header_and_the_build_agree) {
+  CHECK(std::string(SNITUN_CLIENT_VERSION_STRING) == SNITUN_CLIENT_TEST_VERSION);
+  CHECK(SNITUN_CLIENT_VERSION_MAJOR == SNITUN_CLIENT_TEST_VERSION_MAJOR);
+  CHECK(SNITUN_CLIENT_VERSION_MINOR == SNITUN_CLIENT_TEST_VERSION_MINOR);
+  CHECK(SNITUN_CLIENT_VERSION_PATCH == SNITUN_CLIENT_TEST_VERSION_PATCH);
+  CHECK(std::string(SNITUN_CLIENT_VERSION_STRING) == std::to_string(SNITUN_CLIENT_VERSION_MAJOR) + "." +
+                                                         std::to_string(SNITUN_CLIENT_VERSION_MINOR) + "." +
+                                                         std::to_string(SNITUN_CLIENT_VERSION_PATCH));
 }
 
 TEST(error_codes_have_a_category_and_text) {

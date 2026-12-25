@@ -1,6 +1,22 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.24)
-project(snitun_client VERSION 0.1.0 LANGUAGES CXX)
+
+# The version is written in include/snitun/version.hpp only.
+file(STRINGS include/snitun/version.hpp _snitun_client_version
+  REGEX "^#define SNITUN_CLIENT_VERSION_STRING \"[0-9]+\\.[0-9]+\\.[0-9]+\"$")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" _snitun_client_version "${_snitun_client_version}")
+if(NOT _snitun_client_version)
+  message(FATAL_ERROR "No version found in include/snitun/version.hpp")
+endif()
+project(snitun_client VERSION ${_snitun_client_version} LANGUAGES CXX)
+
+# Without a build type a single-configuration generator compiles without
+# optimisation, which is not what someone who builds the library wants.
+get_property(_snitun_client_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(PROJECT_IS_TOP_LEVEL AND NOT _snitun_client_multi_config AND NOT CMAKE_BUILD_TYPE)
+  message(STATUS "snitun_client: no CMAKE_BUILD_TYPE given, using Release")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 
 # snitun_client::session  the protocol, no I/O, no dependency
 # snitun_client::client   drives a session with standalone Asio and libcrypto
@@ -98,6 +114,8 @@ if(SNITUN_CLIENT_INSTALL)
 endif()
 
 # ---- tests, tools, fuzzers ----------------------------------------------------
+# The session's tests run it against a real cipher and hash, so they need the
+# libcrypto that only the client build looks for.
 if(SNITUN_CLIENT_BUILD_TESTS AND SNITUN_CLIENT_BUILD_CLIENT)
   enable_testing()
   add_subdirectory(tests/unit)
