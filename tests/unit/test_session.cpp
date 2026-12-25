@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <algorithm>
 #include <array>
+#include <cstring>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 #include "harness.hpp"
+#include "session/internal.hpp"
 
 using harness::Harness;
 using peer::Bytes;
@@ -428,6 +431,26 @@ TEST(token_buffer_stays_valid_until_the_batch_is_written) {
     CHECK(Bytes(p, p + batch[0].size) == harness::test_token());  // what a pending write reads
     h.session->batch_written(h.now);
   }
+}
+
+TEST(channel_table_hash_uses_the_whole_id) {
+  // 1000 IDs that share their first half, as a server could choose them.
+  for (const std::uint64_t seed : {std::uint64_t{0}, std::uint64_t{0x1234'5678'9ABC'DEF0}}) {
+    std::set<std::uint64_t> buckets;
+    for (unsigned n = 0; n < 1000; ++n) {
+      std::array<std::byte, 16> id;
+      id.fill(std::byte{0x42});
+      std::memcpy(id.data() + 8, &n, sizeof n);
+      buckets.insert(snitun::hash_channel_id(id.data(), seed) % 2048);
+    }
+    CHECK(buckets.size() > 700);  // 2048 buckets, 1000 keys: about 790 if spread evenly
+  }
+  // The first half counts as before.
+  std::array<std::byte, 16> a{};
+  std::array<std::byte, 16> b{};
+  b[0] = std::byte{1};
+  CHECK(snitun::hash_channel_id(a.data(), 7) != snitun::hash_channel_id(b.data(), 7));
+  CHECK(snitun::hash_channel_id(a.data(), 7) != snitun::hash_channel_id(a.data(), 8));
 }
 
 // --- strict parsing ------------------------------------------------------------

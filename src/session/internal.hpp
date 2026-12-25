@@ -45,6 +45,11 @@ inline constexpr std::chrono::seconds ping_timeout{90};
 
 inline std::byte to_byte(std::uint8_t value) noexcept { return static_cast<std::byte>(value); }
 
+/// Hash of a 16-byte channel ID for the channel table. The server chooses the
+/// IDs, so the hash is seeded per session and uses every byte: IDs that differ
+/// anywhere must not land in one bucket by construction.
+std::uint64_t hash_channel_id(const std::byte* id, std::uint64_t seed) noexcept;
+
 /// A piece of a channel's output queue. The payload either follows this
 /// header (a pooled block that `write` copied into) or belongs to the caller
 /// (a carrier for an `OwnedBuffer`, capacity 0).

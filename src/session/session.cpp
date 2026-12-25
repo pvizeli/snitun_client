@@ -7,11 +7,18 @@
 
 namespace snitun {
 
+std::uint64_t hash_channel_id(const std::byte* id, std::uint64_t seed) noexcept {
+  std::uint64_t first;
+  std::uint64_t second;
+  std::memcpy(&first, id, sizeof first);
+  std::memcpy(&second, id + 8, sizeof second);
+  std::uint64_t value = (first ^ seed) * 0x9E3779B97F4A7C15ull;
+  value = (value ^ (value >> 29) ^ second) * 0xBF58476D1CE4E5B9ull;
+  return value ^ (value >> 32);
+}
+
 std::size_t Session::WireIdHash::operator()(const WireId& id) const noexcept {
-  std::uint64_t value;
-  std::memcpy(&value, id.bytes.data(), sizeof value);
-  value = (value ^ seed) * 0x9E3779B97F4A7C15ull;
-  return static_cast<std::size_t>(value ^ (value >> 32));
+  return static_cast<std::size_t>(hash_channel_id(id.bytes.data(), seed));
 }
 
 Session::Session(const SessionConfig& config, Credentials credentials, const Crypto& crypto, SessionEvents& events)
