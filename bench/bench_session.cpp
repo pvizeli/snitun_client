@@ -1,18 +1,30 @@
 // SPDX-License-Identifier: MPL-2.0
 // Micro benchmark of the session's data path, without sockets.
 //
-//   bench_session            seven rounds per case, about 15 s in all
+//   bench_session            seven rounds per case, about 40 s in all
 //   bench_session --quick    one short round per case: a smoke test
 //
-// write/*  A producer fills a buffer of the given size and hands it to one of
-//          eight channels; after eight writes the batches are taken and
-//          reported as written. "copy" passes a view of a buffer that the
-//          producer reuses. "owned" hands over a buffer from the producer's
-//          own free list, which gets it back when it was written. A producer
-//          that allocates a buffer per write instead loses more in the
-//          allocator than the copy costs.
-// feed/*   Data frames of the given payload size arrive in reads of about
-//          256 KiB. Building the frames is not timed.
+// A case is named kind/payload size/open channels.
+//
+// write/copy   Every channel gets one write of the given size, then the
+//              batches are taken and reported as written. The producer passes
+//              a view of a buffer it reuses; the session copies it.
+// write/owned  The same, with a buffer from the producer's own free list,
+//              which gets it back when it was written. The session does not
+//              touch the payload.
+// feed         Data frames of the given payload size arrive in reads of about
+//              256 KiB, in turn for every channel. Building the frames is not
+//              timed and takes far longer than feeding them, so these rounds
+//              are short. The session does not touch the payload here either.
+//
+// The time is per write or per frame. A rate in MiB/s is given only for
+// write/copy, the one case whose cost depends on the payload; for the others
+// a rate would only restate the payload size. Filling the producer's buffer is
+// not part of any case.
+//
+// write/copy grows with the number of channels once the bytes queued between
+// two flushes no longer fit the processor's caches (16 KiB times 1000 channels
+// is 16 MiB). write/owned shows the session's own cost for the same load.
 //
 // The numbers are for comparing two builds on one machine. They leave out
 // what a real connection spends most of its time on: the socket and TLS.
@@ -31,8 +43,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using std::chrono::duration;
-
-constexpr unsigned channel_count = 8;
 
 struct Sink final : snitun::SessionEvents {
   void on_established() noexcept override {}
@@ -64,9 +74,10 @@ snitun::Credentials credentials() {
   return out;
 }
 
-/// An established session with eight open channels and the server's codec.
+/// An established session with open channels and the server's codec.
 struct Rig {
-  Rig() : server(key_bytes(32), key_bytes(16), 1), session({}, credentials(), snitun::evp_crypto(), sink) {
+  explicit Rig(unsigned channel_count)
+      : server(key_bytes(32), key_bytes(16), 1), session({}, credentials(), snitun::evp_crypto(), sink) {
     const auto now = Clock::now();
     if (session.start(now + std::chrono::seconds(30))) std::abort();
     flush();
@@ -130,43 +141,45 @@ class BufferPool {
 };
 
 struct Result {
-  double mib_per_second;
   double ns_per_operation;
+  double mib_per_second;
 };
 
+Result result(std::size_t operations, std::size_t size, double elapsed) {
+  return {elapsed * 1e9 / static_cast<double>(operations),
+          static_cast<double>(operations * size) / elapsed / 1048576.0};
+}
+
 Result write_round(Rig& rig, std::size_t size, bool owned, double seconds) {
-  const peer::Bytes source = peer::pattern(size, 5);
-  peer::Bytes reused(size);
+  const peer::Bytes reused = peer::pattern(size, 5);
   BufferPool pool(size);
   std::size_t operations = 0;
   const auto start = Clock::now();
   double elapsed = 0;
   do {
-    for (unsigned turn = 0; turn < 64; ++turn) {
+    for (unsigned turn = 0; turn < 8; ++turn) {
       for (const snitun::ChannelId id : rig.sink.channels) {
         if (owned) {
-          const snitun::OwnedBuffer buffer = pool.take();
-          std::memcpy(const_cast<std::byte*>(buffer.data), source.data(), size);
-          rig.session.write_owned(id, buffer);
+          rig.session.write_owned(id, pool.take());
         } else {
-          std::memcpy(reused.data(), source.data(), size);
           rig.session.write(id, reused);
         }
       }
       rig.flush();
-      operations += channel_count;
+      operations += rig.sink.channels.size();
     }
     elapsed = duration<double>(Clock::now() - start).count();
   } while (elapsed < seconds);
   if (rig.sink.failed) std::abort();
-  return {static_cast<double>(operations * size) / elapsed / 1048576.0,
-          elapsed * 1e9 / static_cast<double>(operations)};
+  return result(operations, size, elapsed);
 }
 
 Result feed_round(Rig& rig, std::size_t size, double seconds) {
   const peer::Bytes payload = peer::pattern(size, 6);
   const std::size_t frames_per_read = std::max<std::size_t>(1, 262144 / (size + 32));
+  const std::size_t channel_count = rig.sink.channels.size();
   std::size_t operations = 0;
+  std::size_t next = 0;
   double elapsed = 0;
   do {
     // The session decrypts in place and the cipher stream moves on, so every
@@ -174,7 +187,8 @@ Result feed_round(Rig& rig, std::size_t size, double seconds) {
     peer::Bytes wire;
     wire.reserve(frames_per_read * (size + 32));
     for (std::size_t i = 0; i < frames_per_read; ++i) {
-      peer::append(wire, rig.server.data(peer::make_id(static_cast<unsigned>(i % channel_count)), payload));
+      peer::append(wire, rig.server.data(peer::make_id(static_cast<unsigned>(next)), payload));
+      next = (next + 1) % channel_count;
     }
     const auto start = Clock::now();
     rig.session.feed(wire, start);
@@ -182,20 +196,21 @@ Result feed_round(Rig& rig, std::size_t size, double seconds) {
     operations += frames_per_read;
   } while (elapsed < seconds);
   if (rig.sink.failed || rig.sink.received == 0) std::abort();
-  return {static_cast<double>(operations * size) / elapsed / 1048576.0,
-          elapsed * 1e9 / static_cast<double>(operations)};
+  return result(operations, size, elapsed);
 }
 
 template <typename Round>
-void report(const std::string& name, unsigned rounds, Round round) {
-  Rig rig;
+void report(const std::string& name, unsigned channels, unsigned rounds, bool with_rate, Round round) {
+  Rig rig(channels);
   std::vector<Result> results;
   for (unsigned i = 0; i < rounds; ++i) results.push_back(round(rig));
   std::sort(results.begin(), results.end(),
-            [](const Result& a, const Result& b) { return a.mib_per_second < b.mib_per_second; });
+            [](const Result& a, const Result& b) { return a.ns_per_operation < b.ns_per_operation; });
   const Result& median = results[results.size() / 2];
-  std::printf("%-18s %9.0f MiB/s  (%.0f to %.0f)  %9.0f ns per operation\n", name.c_str(), median.mib_per_second,
-              results.front().mib_per_second, results.back().mib_per_second, median.ns_per_operation);
+  std::printf("%-24s %8.0f ns  (%.0f to %.0f)", (name + "/" + std::to_string(channels)).c_str(),
+              median.ns_per_operation, results.front().ns_per_operation, results.back().ns_per_operation);
+  if (with_rate) std::printf("  %7.0f MiB/s", median.mib_per_second);
+  std::printf("\n");
 }
 
 }  // namespace
@@ -205,14 +220,27 @@ int main(int argc, char** argv) {
   const unsigned rounds = quick ? 1 : 7;
   const double seconds = quick ? 0.02 : 0.2;
 
-  std::printf("%-18s %15s  %s\n", "case", "median", "(slowest to fastest round)");
+  // The sizes that show how the cost grows with the number of open channels;
+  // the other two run with eight channels only.
+  const auto channel_counts = [](std::size_t size) {
+    return size == 16384 || size == 256 ? std::vector<unsigned>{1, 8, 100, 1000} : std::vector<unsigned>{8};
+  };
+
+  std::printf("%-24s %11s  %s\n", "case", "median", "(fastest to slowest round)");
   for (const std::size_t size : {std::size_t{65536}, std::size_t{16384}, std::size_t{1024}, std::size_t{256}}) {
     const std::string label = std::to_string(size);
-    report("write/copy/" + label, rounds, [&](Rig& rig) { return write_round(rig, size, false, seconds); });
-    report("write/owned/" + label, rounds, [&](Rig& rig) { return write_round(rig, size, true, seconds); });
+    for (const unsigned channels : channel_counts(size)) {
+      report("write/copy/" + label, channels, rounds, true,
+             [&](Rig& rig) { return write_round(rig, size, false, seconds); });
+      report("write/owned/" + label, channels, rounds, false,
+             [&](Rig& rig) { return write_round(rig, size, true, seconds); });
+    }
   }
   for (const std::size_t size : {std::size_t{16384}, std::size_t{256}}) {
-    report("feed/" + std::to_string(size), rounds, [&](Rig& rig) { return feed_round(rig, size, seconds); });
+    for (const unsigned channels : channel_counts(size)) {
+      report("feed/" + std::to_string(size), channels, rounds, false,
+             [&](Rig& rig) { return feed_round(rig, size, seconds / 10); });
+    }
   }
   return 0;
 }
