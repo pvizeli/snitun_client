@@ -128,7 +128,12 @@ class Tunnel:
 
 
 class EchoTarget:
-    """A TLS server that returns what it reads. `read_delay` slows its reads."""
+    """A TLS server that returns what it reads. `read_delay` slows its reads.
+
+    With `stalled` set, a connection reads nothing after the TLS handshake until
+    `resume` is set. Then it reads to the end without answering and puts the
+    number of bytes it got into `drained`.
+    """
 
     def __init__(self, directory: Path) -> None:
         key = ec.generate_private_key(ec.SECP256R1())
@@ -160,6 +165,9 @@ class EchoTarget:
         self._context.load_cert_chain(self.certificate_path, key_path)
         self.read_delay = 0.0
         self.connections = 0
+        self.stalled = False
+        self.resume = threading.Event()
+        self.drained: queue.Queue[int] = queue.Queue()
         self._listener = socket.create_server(("127.0.0.1", 0), backlog=512)
         self.port: int = self._listener.getsockname()[1]
         threading.Thread(target=self._accept, daemon=True).start()
@@ -176,6 +184,16 @@ class EchoTarget:
         try:
             with self._context.wrap_socket(connection, server_side=True) as tls:
                 self.connections += 1
+                if self.stalled:
+                    self.resume.wait(timeout=120)
+                    total = 0
+                    try:
+                        while data := tls.recv(65536):
+                            total += len(data)
+                    except OSError:
+                        pass
+                    self.drained.put(total)
+                    return
                 while data := tls.recv(65536):
                     if self.read_delay:
                         time.sleep(self.read_delay)

@@ -7,8 +7,14 @@
 // The credentials file holds one `name=value` per line: token, aes_key (hex),
 // aes_iv (hex), protocol_version, and optionally channel_input_limit (bytes,
 // for tests that need a small budget). It prints
-// "connected" when the tunnel is up, "channel <caller address>" for every
+// "connected" when the handshake is done, "channel <caller address>" for every
 // channel and "disconnected: <reason>" when the tunnel ends.
+//
+// "connected" does not mean that the server accepted the client: a server that
+// turns it away after the handshake (a wrong key, for example) shows as
+// "connected" and, right after, "disconnected". The tool makes one attempt and
+// exits; a service that reconnects has to back off after such a disconnect as
+// after a failed attempt. See docs/client.md.
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -62,9 +68,17 @@ class Forward final : public snitun::ChannelHandler, public std::enable_shared_f
     if (writable && std::exchange(read_waiting_, false)) read_target();
   }
 
-  void on_close(std::error_code) noexcept override {
+  void on_close(std::error_code reason) noexcept override {
     channel_gone_ = true;
-    // A Close ends both directions; what the channel delivered still goes out.
+    if (reason) {
+      // The channel failed, for example because this queue grew beyond the
+      // client's input limit. The limit bounds memory only if the queue goes
+      // now, so the target is closed without waiting for it to read.
+      std::vector<std::byte>().swap(pending_);
+      return close_target();
+    }
+    // An orderly Close ends both directions; what the channel delivered still
+    // goes out.
     if (!connected_ || (!writing_ && pending_.empty())) close_target();
   }
 

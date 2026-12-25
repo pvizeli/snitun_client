@@ -94,7 +94,7 @@ def test_slow_target_is_held_back_by_pause(reference, echo, start_tunnel, versio
 
 def test_slow_target_on_v0_loses_the_channel_not_the_tunnel(reference, echo, start_tunnel):
     # Version 0 has no pause, so the server keeps sending. The client's budget
-    # (set to 8 MiB here; 64 MiB by default) closes that one channel.
+    # (set to 8 MiB here; 256 MiB by default on this version) closes that one channel.
     tunnel = start_tunnel(reference, version=0, channel_input_limit=8 * MIB)
     echo.read_delay = 0.05
     payload = os.urandom(MIB) * 48
@@ -108,6 +108,29 @@ def test_slow_target_on_v0_loses_the_channel_not_the_tunnel(reference, echo, sta
     assert tunnel.process.poll() is None
     with echo.client(reference.sni_port) as connection:
         assert roundtrip(connection, b"still up") == b"still up"
+
+
+def test_overflow_makes_the_forwarder_drop_its_backlog(reference, echo, start_tunnel):
+    # The target reads nothing, and version 0 cannot stop the server, so the
+    # forwarder queues the upload until the client closes the channel for
+    # overflow at 32 MiB. The limit bounds memory only if the forwarder then
+    # drops that queue and closes the target, instead of keeping both until the
+    # target reads.
+    limit = 32 * MIB
+    tunnel = start_tunnel(reference, version=0, channel_input_limit=limit)
+    echo.stalled = True
+    payload = os.urandom(MIB) * 64
+    with echo.client(reference.sni_port, timeout=60) as connection:
+        try:
+            received = roundtrip(connection, payload)
+        except (OSError, ssl.SSLError):
+            received = b""
+        assert len(received) < len(payload)
+    # The target wakes up. What it still gets is what was in the socket buffers
+    # when the forwarder closed, far less than the queue the forwarder held.
+    echo.resume.set()
+    assert echo.drained.get(timeout=30) < limit - 8 * MIB
+    assert tunnel.process.poll() is None
 
 
 @pytest.mark.parametrize("version", VERSIONS)

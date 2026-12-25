@@ -49,10 +49,10 @@ destroying the client.
 
 | Code | Meaning |
 |---|---|
-| none | the tunnel is up |
+| none | the handshake is done: the client has sent its answer to the server's challenge |
 | `token_invalid`, `unsupported_version` | the credentials are unusable; nothing was sent |
 | `resolve_failed`, `connect_failed` | no TCP connection |
-| `handshake_closed` | the server closed the connection during the handshake: a rejected, expired or replaced token and a wrong key all look like this |
+| `handshake_closed` | the server closed the connection before the client had sent its answer, for example because it rejected the token |
 | `timeout` | not done within `connect_timeout` |
 | `stopped` | `stop()` was called |
 | `std::errc::operation_in_progress`, `std::errc::already_connected` | there is an attempt or a connection already; this call changed nothing |
@@ -62,10 +62,27 @@ After the tunnel is up, its end is reported once through `on_disconnect`:
 server sent something the protocol does not allow), `stopped`, or `crypto_failed`. Every
 channel gets its `on_close` before that.
 
+**Success does not mean that the server accepted the client.** The client's answer is
+the last message of the handshake, and the server sends nothing back. A server that
+turns the client away after reading it (a wrong key, or a limit on its side) closes the
+connection. That shows as a successful `connect()` followed, some milliseconds later,
+by `on_disconnect` with `connection_lost`.
+
 **The library does not reconnect.** A new connection usually needs a new token, and how
 long to wait between attempts is the service's decision. After the callback of a failed
 `connect()` or after `on_disconnect`, call `connect()` again; this is allowed from inside
 those callbacks.
+
+For the wait between attempts, treat a disconnect soon after a successful `connect()`
+as a failed attempt:
+
+- Increase the wait after every failed attempt, up to a maximum, and add some
+  randomness.
+- Do not reset the wait when `connect()` succeeds. Reset it when the connection has
+  proven itself: it stayed up for a while (a minute, say), or it carried a channel.
+
+A service that resets on success alone reconnects in a tight loop against a server that
+refuses it after the handshake.
 
 ## Channels
 
@@ -75,7 +92,11 @@ those callbacks.
   regardless loses the channel at 1 MiB (`channel_output_limit`).
 - `on_close(ec)`: the last call. No code: the server closed the channel, or your own
   `close()` or `abort()` completed. Otherwise the reason, for example the code that ended
-  the connection.
+  the connection. With a reason, drop what the handler still holds for its consumer and
+  close the consumer; see "A consumer that is slower than the network".
+
+No callback may throw, neither these nor the `std::function` ones given to the client:
+they are called from `noexcept` code and an exception ends the program.
 
 - `write(data)` queues a copy.
 - `write_owned(buffer)` queues your memory without copying it and calls

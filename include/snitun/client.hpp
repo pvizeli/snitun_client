@@ -88,6 +88,11 @@ class ChannelHandler {
   virtual void on_writable(bool writable) noexcept = 0;
   /// Last call. An empty code: the server closed the channel, or a local
   /// `close()`/`abort()` completed.
+  ///
+  /// With a code the channel failed, and the handler should drop what it
+  /// still holds for its consumer and close the consumer. The client does not
+  /// buffer input, so its input limits (`channel_overflow`, `input_overflow`)
+  /// bound memory only if the handler lets go of its own backlog then.
   virtual void on_close(std::error_code ec) noexcept = 0;
 };
 
@@ -118,7 +123,11 @@ class Client {
   /// Called once when an established connection ends.
   void on_disconnect(std::function<void(std::error_code)> callback);
   /// Starts one attempt. `done` is called once, never from inside `connect()`:
-  /// with an empty code when the tunnel is up, otherwise with the reason.
+  /// with an empty code when the handshake is done, otherwise with the reason.
+  /// An empty code does not say that the server accepted the client: a server
+  /// that refuses it after the handshake closes the connection, which
+  /// `on_disconnect` reports right after. docs/client.md says what that means
+  /// for the wait between attempts.
   /// While an attempt or a connection exists, another `connect()` fails with
   /// `std::errc::operation_in_progress` or `std::errc::already_connected` and
   /// changes nothing. Unusable `Options::max_channels` or `Options::budgets`
