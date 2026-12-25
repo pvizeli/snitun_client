@@ -122,7 +122,8 @@ void Session::handle_header(const std::byte* header, TimePoint now) {
         }
         return;
       }
-      if (std::memcmp(extra, "ping", 4) != 0 || pong_count_ == max_pongs) return fail(errc::protocol_error);
+      // Whatever else the frame carries, it is a ping and gets its pong.
+      if (pong_count_ == max_pongs) return fail(errc::protocol_error);
       pongs_[pong_count_++] = wire;
       return;
     }

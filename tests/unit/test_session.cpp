@@ -487,6 +487,20 @@ TEST(channel_table_hash_uses_the_whole_id) {
   CHECK(snitun::hash_channel_id(a.data(), 7) != snitun::hash_channel_id(a.data(), 8));
 }
 
+TEST(ping_with_an_unknown_word_is_answered) {
+  Harness h(1);
+  h.handshake();
+  h.feed(h.server.ping(make_id(5), "PING"));
+  h.feed(h.server.ping(make_id(6), "x"));
+  CHECK(!h.end);
+  h.flush();
+  const auto pongs = h.frames(peer::type_ping);
+  REQUIRE(pongs.size() == 2);
+  CHECK(pongs[0].id == make_id(5));
+  CHECK(pongs[1].id == make_id(6));
+  CHECK(std::memcmp(pongs[1].extra.data(), "pong", 4) == 0);
+}
+
 // --- strict parsing ------------------------------------------------------------
 
 TEST(undecodable_frames_end_the_connection) {
@@ -512,10 +526,6 @@ TEST(undecodable_frames_end_the_connection) {
     h.feed(h.server.raw(make_id(1), c.type, c.size, peer::to_bytes("ping"), {}));
     CHECK(ended_with(h, errc::protocol_error));
   }
-  Harness h(1);
-  h.handshake();
-  h.feed(h.server.ping(make_id(1), "pang"));
-  CHECK(ended_with(h, errc::protocol_error));
 }
 
 TEST(largest_allowed_data_frame_is_streamed) {

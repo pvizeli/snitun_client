@@ -33,7 +33,7 @@ does on the wire. Each row was observed against snitun at commit
 | IPv6 caller on versions 0 and 1 | The server declares the address `0.0.0.0`. The library refuses every channel with an unspecified address, so such a caller is refused. |
 | Token | Sent in one write, as the server reads it with one read. |
 | Keepalive | The client pings after 50 s without a ping in flight and gives up when no answer came for 90 s. The server drops a client it has not heard from for longer. |
-| Pong | Any `Ping` frame whose extra field starts with `pong` counts as the answer. A ping from the server is answered with its own channel ID. |
+| Pong | Any `Ping` frame whose extra field starts with `pong` counts as the answer. Any other `Ping` frame is a ping, whatever its extra field holds, and is answered with its own channel ID. |
 | `throttling` | Not implemented. The reference client delays its sends by this value; it is not part of the protocol documents. |
 | Pause and resume | Sent by the client on versions 1 and 2 only. Data that was already on its way still arrives after a pause, so the client accepts it up to a budget. |
 
