@@ -92,7 +92,7 @@ forgets the count at `want_data(id, true)`.
 - More than `channel_input_limit` for one channel: that channel is closed
   (`errc::channel_overflow`).
 - More than `input_limit` over all channels: the channel with the largest count is
-  closed (`errc::budget_exceeded`), then the next largest, until the sum fits. The
+  closed (`errc::input_overflow`), then the next largest, until the sum fits. The
   channel whose data happened to cross the line is not singled out, and a channel whose
   consumer never said stop is not counted at all. So slow consumers cost their own
   channels, largest first, and the others keep theirs.
@@ -102,7 +102,7 @@ link stays far below it, and one tunnel cannot make its consumers hold more than
 total, however many channels it has.
 
 The defaults are in `snitun::Budgets` (`include/snitun/types.hpp`). What a session holds
-besides the queues is bounded too: at most `max_channels` channels and as many pending
+besides the queues is bounded too: at most `max_channels` channels, 1024 pending
 refusals, one ping, 16 pending pongs, and 16 free blocks per size.
 
 ## What the session refuses
@@ -115,6 +115,11 @@ that is already closed are skipped, because a `Close` can cross with data in fli
 A channel is refused, with a `Close` frame and without `on_channel`, when its address is
 unspecified (`0.0.0.0` or `::`), when the access list does not permit it, or when
 `max_channels` are open.
+
+Refusals never end the connection, because anyone who can reach the server can cause
+them. The session remembers 1024 refusals that are not yet written and sends all of them
+with the next batch. If more arrive before that, the oldest is forgotten and counted in
+`Stats::refusals_dropped`; the server then keeps that caller until its own timeout.
 
 ## Crypto
 

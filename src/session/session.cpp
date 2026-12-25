@@ -14,29 +14,15 @@ std::size_t Session::WireIdHash::operator()(const WireId& id) const noexcept {
   return static_cast<std::size_t>(value ^ (value >> 32));
 }
 
-void Session::Ring::push(std::uint32_t value) {
-  if (count_ == items_.size()) {
-    std::vector<std::uint32_t> grown(std::max<std::size_t>(16, items_.size() * 2));
-    for (std::size_t i = 0; i < count_; ++i) grown[i] = items_[(head_ + i) % items_.size()];
-    items_ = std::move(grown);
-    head_ = 0;
-  }
-  items_[(head_ + count_) % items_.size()] = value;
-  ++count_;
-}
-
-std::uint32_t Session::Ring::pop() noexcept {
-  const std::uint32_t value = items_[head_];
-  head_ = (head_ + 1) % items_.size();
-  --count_;
-  return value;
-}
-
 Session::Session(const SessionConfig& config, Credentials credentials, const Crypto& crypto, SessionEvents& events)
     : config_(config), credentials_(std::move(credentials)), crypto_(crypto), events_(events) {
   headers_.resize(max_batch_headers * header_size);
   buffers_.reserve(max_batch_buffers);
   flight_.reserve(max_batch_buffers / 2);
+  const std::size_t slots = std::max<std::size_t>(config_.max_channels, 1);
+  ready_.reserve(slots);
+  control_.reserve(slots);
+  refusals_.reserve(max_refusals);
 }
 
 Session::~Session() {

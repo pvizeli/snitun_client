@@ -34,8 +34,11 @@ inline constexpr std::size_t max_batch_bytes = 256 * 1024;
 inline constexpr std::size_t max_batch_buffers = 64;
 inline constexpr std::size_t max_batch_control = 64;
 inline constexpr std::size_t max_pongs = 16;
-// One ping, the pongs, the control frames and a header per data frame.
-inline constexpr std::size_t max_batch_headers = 1 + max_pongs + max_batch_control + max_batch_buffers / 2;
+inline constexpr std::size_t max_refusals = 1024;
+// One ping, the pongs, every refusal, the control frames and a header per
+// data frame.
+inline constexpr std::size_t max_batch_headers =
+    1 + max_pongs + max_refusals + max_batch_control + max_batch_buffers / 2;
 
 inline constexpr std::chrono::seconds ping_interval{50};
 inline constexpr std::chrono::seconds ping_timeout{90};

@@ -769,4 +769,25 @@ TEST(write_inside_the_accept_callback) {
   REQUIRE(run_until(f.io, [&] { return f.server.data_for(1).size() == 300 * 1024; }));
 }
 
+TEST(burst_of_blocked_callers_keeps_the_tunnel) {
+  Fixture f;
+  f.establish();
+  Echo& live = f.open(1);
+  snitun::AccessList list;
+  list.action = snitun::AccessList::Action::block;
+  snitun::Network network;
+  network.address.bytes = {10, 0, 0, 0};
+  network.prefix_length = 8;
+  list.networks.push_back(network);
+  f.client->set_access_list(list);
+  Bytes burst;
+  for (unsigned i = 0; i < 1100; ++i) peer::append(burst, f.server.codec->open4(make_id(1000 + i), 10, 0, 0, 1));
+  f.server.send(burst);
+  f.server.send(f.server.codec->data(make_id(1), peer::pattern(100)));
+  REQUIRE(run_until(f.io, [&] { return f.server.data_for(1).size() == 100; }));  // the echo
+  CHECK(!f.events.disconnected);
+  CHECK(!live.closed);
+  CHECK(f.server.count(peer::type_close) + f.client->stats().refusals_dropped == 1100);
+}
+
 CHECK_MAIN()

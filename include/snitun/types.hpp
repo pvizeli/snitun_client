@@ -82,8 +82,12 @@ struct Stats {
   std::uint64_t channels_open = 0;
   std::uint64_t channels_opened = 0;
   std::uint64_t channels_refused = 0;  ///< access list, unspecified address, limit, driver
-  std::uint64_t bytes_received = 0;    ///< channel payload
-  std::uint64_t bytes_sent = 0;        ///< channel payload written to the transport
+  /// Refusals that were never sent, because more callers were refused at once
+  /// than the session remembers. The server keeps such a caller until its own
+  /// timeout.
+  std::uint64_t refusals_dropped = 0;
+  std::uint64_t bytes_received = 0;  ///< channel payload
+  std::uint64_t bytes_sent = 0;      ///< channel payload written to the transport
 };
 
 /// One piece of a gather write. Layout matches `struct iovec`.

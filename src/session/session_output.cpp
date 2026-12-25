@@ -193,11 +193,12 @@ std::span<const ConstBuffer> Session::next_batch(TimePoint now) {
   }
   pong_count_ = 0;
 
-  std::size_t control = 0;
-  for (; control < max_batch_control && !refusals_.empty(); ++control) {
-    if (put_header(refusals_.front(), type_close, 0) == nullptr) return {};
-    refusals_.pop_front();
+  // Every refusal goes out at once: they are headers only, and a backlog of
+  // them would be lost to the next burst.
+  while (!refusals_.empty()) {
+    if (put_header(refusals_.pop(), type_close, 0) == nullptr) return {};
   }
+  std::size_t control = 0;
   while (control < max_batch_control && !control_.empty()) {
     const std::uint32_t index = control_.pop();
     Channel& channel = channels_[index];

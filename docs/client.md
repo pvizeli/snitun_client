@@ -109,7 +109,7 @@ count at `want_data(true)`. Two limits apply, both 64 MiB by default
 
 - `channel_input_limit`, per channel: the channel is closed with `channel_overflow`.
 - `input_limit`, over all channels: the channel with the largest count is closed with
-  `budget_exceeded`, and the next largest, until the sum fits. So a few stuck consumers
+  `input_overflow`, and the next largest, until the sum fits. So a few stuck consumers
   cost their own channels, not those of the others, and a consumer that never says stop
   is never closed for this.
 

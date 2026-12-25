@@ -383,15 +383,31 @@ TEST(channel_limit_counts_closing_channels) {
   CHECK(h.channels[2].generation != a.generation);
 }
 
-TEST(refusals_are_bounded) {
-  snitun::SessionConfig config;
-  config.max_channels = 3;
-  Harness h(1, config);
+TEST(burst_of_refused_callers_does_not_end_the_tunnel) {
+  Harness h(1);
   h.handshake();
-  for (unsigned n = 0; n < 3; ++n) h.feed(h.server.open4(make_id(n), 0, 0, 0, 0));
+  const auto live = h.open(1);
+  snitun::AccessList list;
+  list.action = snitun::AccessList::Action::block;
+  snitun::Network network;
+  network.address.bytes = {10, 0, 0, 0};
+  network.prefix_length = 8;
+  list.networks.push_back(network);
+  h.session->set_access_list(list);
+  Bytes burst;
+  for (unsigned i = 0; i < 1025; ++i) peer::append(burst, h.server.open4(make_id(1000 + i), 10, 0, 0, 1));
+  h.feed(burst);
   CHECK(!h.end);
-  h.feed(h.server.open4(make_id(9), 0, 0, 0, 0));
-  CHECK(ended_with(h, errc::budget_exceeded));
+  CHECK(h.closed.empty());
+  CHECK(h.session->stats().channels_refused == 1025);
+  CHECK(h.session->stats().refusals_dropped == 1);
+  CHECK(h.session->write(live, peer::pattern(10)));
+  REQUIRE(h.step());  // one batch carries them all
+  const auto closes = h.frames(peer::type_close);
+  CHECK(closes.size() == 1024);
+  // The oldest one was dropped.
+  CHECK(std::none_of(closes.begin(), closes.end(), [](const peer::Frame& f) { return f.id == make_id(1000); }));
+  CHECK(h.sent_data(1).size() == 10);
 }
 
 TEST(token_buffer_stays_valid_until_the_batch_is_written) {
@@ -939,7 +955,7 @@ TEST(total_input_budget_closes_the_largest_holder_not_the_one_that_crosses_it) {
   h.feed(h.server.data(make_id(3), peer::pattern(1000)));
   h.flush();
   CHECK(h.closed.size() == 1);
-  CHECK(h.closed[Harness::key(ids[0])] == errc::budget_exceeded);
+  CHECK(h.closed[Harness::key(ids[0])] == errc::input_overflow);
   CHECK(h.received[Harness::key(ids[3])].size() == 1000);
   CHECK(h.frames(peer::type_close).size() == 1);
 
@@ -952,7 +968,7 @@ TEST(total_input_budget_closes_the_largest_holder_not_the_one_that_crosses_it) {
   h.feed(h.server.data(make_id(1), peer::pattern(100)));
   h.flush();
   CHECK(h.closed.size() == 2);
-  CHECK(h.closed[Harness::key(ids[3])] == errc::budget_exceeded);
+  CHECK(h.closed[Harness::key(ids[3])] == errc::input_overflow);
   CHECK(h.received[Harness::key(ids[1])].size() == 3100);
   CHECK(!h.end);
 }

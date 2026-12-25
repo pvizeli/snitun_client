@@ -162,10 +162,14 @@ void Session::handle_new(const WireId& wire, const std::byte* address, std::size
 
 void Session::refuse(const WireId& wire) {
   ++stats_.channels_refused;
-  // Bounded like every other control state: a server that opens channels
-  // faster than their refusals can be written loses the connection.
-  if (refusals_.size() >= config_.max_channels) return fail(errc::budget_exceeded);
-  refusals_.push_back(wire);
+  // Whoever can reach the server can cause refusals, so they must never cost
+  // the tunnel. When more arrive in one read than fit, the oldest is
+  // forgotten: the server then keeps that caller until its own timeout.
+  if (refusals_.full()) {
+    refusals_.pop();
+    ++stats_.refusals_dropped;
+  }
+  refusals_.push(wire);
 }
 
 void Session::open_channel(const WireId& wire, const Address& remote) {
@@ -240,7 +244,7 @@ void Session::shed_input() {
       }
     }
     if (most == 0) return;
-    begin_close(largest, errc::budget_exceeded);
+    begin_close(largest, errc::input_overflow);
   }
 }
 

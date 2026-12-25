@@ -20,7 +20,7 @@ enum class errc {
   stopped,               ///< ended by the local side
   channel_overflow,      ///< too much data arrived after the consumer said stop
   channel_output_limit,  ///< the producer ignored `on_writable(false)`
-  budget_exceeded,       ///< the same over all channels, or too many refusals
+  input_overflow,        ///< the same, summed over all channels with such consumers
   crypto_failed,         ///< the crypto provider reported an error
 };
 

@@ -5,7 +5,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <optional>
 #include <span>
 #include <system_error>
@@ -145,16 +144,28 @@ class Session {
     ChannelId id;
     std::error_code ec;
   };
-  /// FIFO of slot indices; each slot is in it at most once.
+  /// FIFO whose capacity is set once, so that using it never allocates.
+  template <typename T>
   class Ring {
    public:
+    void reserve(std::size_t capacity) { items_.resize(capacity); }
     bool empty() const noexcept { return count_ == 0; }
-    void push(std::uint32_t value);
-    std::uint32_t pop() noexcept;
+    bool full() const noexcept { return count_ == items_.size(); }
+    void push(const T& value) noexcept {
+      const std::size_t at = head_ + count_;
+      items_[at < items_.size() ? at : at - items_.size()] = value;
+      ++count_;
+    }
+    T pop() noexcept {
+      const T value = items_[head_];
+      if (++head_ == items_.size()) head_ = 0;
+      --count_;
+      return value;
+    }
     void clear() noexcept { head_ = count_ = 0; }
 
    private:
-    std::vector<std::uint32_t> items_;
+    std::vector<T> items_;
     std::size_t head_ = 0;
     std::size_t count_ = 0;
   };
@@ -243,9 +254,9 @@ class Session {
   bool last_valid_ = false;
 
   // output
-  Ring ready_;
-  Ring control_;
-  std::deque<WireId> refusals_;
+  Ring<std::uint32_t> ready_;    // slots with data to send; a slot is in it at most once
+  Ring<std::uint32_t> control_;  // slots that owe a Close, Pause or Resume; the same
+  Ring<WireId> refusals_;        // Close frames owed to channels that were never opened
   std::array<WireId, 16> pongs_{};
   std::size_t pong_count_ = 0;
   std::size_t output_held_ = 0;
