@@ -142,6 +142,14 @@ struct Echo final : snitun::ChannelHandler {
   std::function<void()> close_hook;
 };
 
+/// Records what a channel is told; does nothing else.
+struct Recorder final : snitun::ChannelHandler {
+  void on_data(std::span<const std::byte>) override {}
+  void on_writable(bool writable) override { writable_calls.push_back(writable); }
+  void on_close(std::error_code) override {}
+  std::vector<bool> writable_calls;
+};
+
 snitun::Options options_for(const Server& server) {
   snitun::Options options;
   options.host = "127.0.0.1";
@@ -744,6 +752,21 @@ TEST(server_ping_gets_a_pong) {
   f.server.send(f.server.codec->ping(make_id(31)));
   REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_ping) == 1; }));
   CHECK(f.server.codec->frames[0].id == make_id(31));
+}
+
+TEST(write_inside_the_accept_callback) {
+  Fixture f;
+  f.establish();
+  auto recorder = std::make_shared<Recorder>();
+  f.client->on_channel([&](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
+    CHECK(channel.write(Bytes(300 * 1024)));  // above the high-water mark
+    CHECK(recorder->writable_calls.empty());
+    return recorder;
+  });
+  f.server.send(f.server.codec->open4(make_id(1), 198, 51, 100, 7));
+  REQUIRE(run_until(f.io, [&] { return !recorder->writable_calls.empty(); }));
+  CHECK(recorder->writable_calls.front() == false);
+  REQUIRE(run_until(f.io, [&] { return f.server.data_for(1).size() == 300 * 1024; }));
 }
 
 CHECK_MAIN()

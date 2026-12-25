@@ -234,14 +234,16 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
   // runs either while another callback of that channel is on the stack, so the
   // raw pointer stays valid for the length of the call without touching the
   // reference count for every chunk.
+  ChannelHandler* handler_of(ChannelId channel) const noexcept {
+    return !impl->destroyed && channel.index < handlers.size() ? handlers[channel.index].get() : nullptr;
+  }
+
   void on_data(ChannelId channel, std::span<const std::byte> data) override {
-    if (impl->destroyed) return;
-    handlers[channel.index]->on_data(data);
+    if (ChannelHandler* handler = handler_of(channel)) handler->on_data(data);
   }
 
   void on_writable(ChannelId channel, bool writable) override {
-    if (impl->destroyed) return;
-    handlers[channel.index]->on_writable(writable);
+    if (ChannelHandler* handler = handler_of(channel)) handler->on_writable(writable);
   }
 
   void on_close(ChannelId channel, std::error_code ec) override {

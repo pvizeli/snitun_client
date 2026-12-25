@@ -33,8 +33,8 @@ class SessionEvents {
   /// The handshake answer is on its way; channels may follow.
   virtual void on_established() = 0;
   /// The server opened a channel. Return false to refuse it. The channel is
-  /// usable inside the call, so `on_writable` for it can arrive inside the
-  /// call. After a refusal nothing more is reported for it.
+  /// usable inside the call. Nothing is reported for it before the call has
+  /// returned true, and nothing at all after a refusal.
   virtual bool on_channel(ChannelId id, const Address& remote) = 0;
   /// Payload for an open channel. `data` is valid during the call. Data is
   /// delivered also after `want_data(id, false)`: the consumer must take it.

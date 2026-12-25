@@ -198,6 +198,7 @@ void Session::open_channel(const WireId& wire, const Address& remote) {
   if (accepted) {
     channel.notify = true;
     ++stats_.channels_opened;
+    sync_writable(index);  // what a write inside on_channel could not report
     return;
   }
   ++stats_.channels_refused;

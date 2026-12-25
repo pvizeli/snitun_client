@@ -1381,19 +1381,46 @@ TEST(calls_from_inside_on_close_and_on_channel) {
   CHECK(h.frames(peer::type_close).size() == 3);
 }
 
-TEST(channel_written_to_and_then_refused_reports_nothing_after_the_refusal) {
+TEST(on_writable_waits_until_the_channel_is_accepted) {
+  Harness h(1, small_budgets());
+  h.handshake();
+  std::size_t lines_inside = 0;
+  h.channel_hook = [&](snitun::ChannelId ch) {
+    CHECK(h.session->write(ch, peer::pattern(8000)));  // reaches the high-water mark
+    lines_inside = h.log.size();
+    return true;
+  };
+  const auto first = h.open(1);
+  CHECK(lines_inside == 1);  // only "channel 0"
+  CHECK(h.log.back() == "writable 0 no");
+  CHECK(h.log.size() == 2);
+  h.flush();
+
+  // The same when writes to other channels stop every producer.
+  h.channel_hook = nullptr;
+  const auto second = h.open(2);
+  bool told_inside = true;
+  h.channel_hook = [&](snitun::ChannelId) {
+    h.session->write(first, peer::pattern(15000));  // output_high is 30000
+    h.session->write(second, peer::pattern(15000));
+    told_inside = h.has_log("writable 2 no");
+    return true;
+  };
+  h.open(3);
+  CHECK(!told_inside);
+  CHECK(h.log.back() == "writable 2 no");
+}
+
+TEST(refused_channel_never_gets_on_writable) {
   Harness h(1, small_budgets());
   h.handshake();
   h.channel_hook = [&](snitun::ChannelId ch) {
-    CHECK(h.session->write(ch, peer::pattern(8000)));  // reaches the high-water mark
+    CHECK(h.session->write(ch, peer::pattern(8000)));
     return false;
   };
-  const auto id = h.open(1);
-  CHECK(h.log.back() == "writable 0 no");  // inside on_channel
-  const std::size_t lines = h.log.size();
+  h.feed(h.server.open4(make_id(1)));
   h.flush();
-  CHECK(h.log.size() == lines);
-  CHECK(!h.closed.contains(Harness::key(id)));
+  CHECK(!h.has_log("writable 0 no"));
   CHECK(h.sent_data(1).empty());
   CHECK(h.frames(peer::type_close).size() == 1);
 }

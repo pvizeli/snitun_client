@@ -82,8 +82,7 @@ struct Driver : snitun::SessionEvents {
       channels.push_back(id);
       require(open.size() <= max_channels);
     }
-    // The channel is usable inside the call, also when it is then refused:
-    // a write here can report it as not writable before the refusal.
+    // Nothing is reported for a channel before it is accepted.
     offered = key(id);
     react(id);
     offered = 0;
@@ -97,7 +96,7 @@ struct Driver : snitun::SessionEvents {
   }
   void on_writable(snitun::ChannelId id, bool) override {
     require(!ended);
-    require(open.contains(key(id)) || key(id) == offered);
+    require(open.contains(key(id)) && key(id) != offered);
     react(id);
   }
   void on_close(snitun::ChannelId id, std::error_code) override {

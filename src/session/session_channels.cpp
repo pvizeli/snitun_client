@@ -98,7 +98,9 @@ void Session::release(std::uint32_t index) {
 
 void Session::sync_writable(std::uint32_t index) {
   Channel& channel = channels_[index];
-  if (channel.state != Channel::State::open) return;
+  // Not before the driver accepted the channel: until then it has nowhere to
+  // put the news, and a refused channel is never reported at all.
+  if (channel.state != Channel::State::open || !channel.notify) return;
   const bool writable = !channel.high && !output_blocked_;
   if (writable == channel.writable) return;
   channel.writable = writable;
