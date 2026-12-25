@@ -106,6 +106,15 @@ besides the queues is bounded too: at most `max_channels` channels, 1024 pending
 refusals, one ping, 16 pending pongs, and 4 MiB of free blocks per
 size (the session keeps blocks it has used, so that the data path does not allocate).
 
+### Running out of memory
+
+The constructor takes everything whose size follows from `max_channels` (about 200 KiB
+for 1024 channels) and can throw `std::bad_alloc`. After that, opening, refusing and
+closing channels allocates nothing, and the only memory the session asks for is blocks
+for `write` and `write_owned`. If there is none, the write is not queued, not even in
+part: it returns false and the channel is closed with `std::errc::not_enough_memory`.
+The other channels and the session go on.
+
 ## What the session refuses
 
 It ends the connection with `errc::protocol_error` on an unknown frame type, a control

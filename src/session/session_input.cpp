@@ -173,8 +173,8 @@ void Session::refuse(const WireId& wire) {
 }
 
 void Session::open_channel(const WireId& wire, const Address& remote) {
-  if (by_wire_.find(wire) != by_wire_.end()) return fail(errc::protocol_error);
-  if (remote.is_unspecified() || (access_ && !access_->permits(remote)) || by_wire_.size() >= config_.max_channels) {
+  if (table_find(wire)) return fail(errc::protocol_error);
+  if (remote.is_unspecified() || (access_ && !access_->permits(remote)) || table_used_ >= config_.max_channels) {
     return refuse(wire);
   }
 
@@ -192,7 +192,7 @@ void Session::open_channel(const WireId& wire, const Address& remote) {
     channel.remote = remote;
     channel.state = Channel::State::open;
   }
-  by_wire_.emplace(wire, index);
+  table_insert(wire, index);
   ++stats_.channels_open;
 
   const ChannelId id = handle(index);

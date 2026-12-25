@@ -8,7 +8,6 @@
 #include <optional>
 #include <span>
 #include <system_error>
-#include <unordered_map>
 #include <vector>
 
 #include "snitun/access_list.hpp"
@@ -109,10 +108,13 @@ class Session {
 
   // --- channels ---
 
-  /// Queues a copy of `data`. False: the channel is gone or closing.
+  /// Queues a copy of `data`, all of it or nothing. False: the channel is gone
+  /// or closing. That includes a write for which there is no memory: it closes
+  /// the channel with `std::errc::not_enough_memory`.
   bool write(ChannelId id, std::span<const std::byte> data);
   /// Queues `buffer` without copying it and releases it as `OwnedBuffer` says.
-  /// Worth it for large pieces; a small one is cheaper to copy.
+  /// Worth it for large pieces; a small one is cheaper to copy. False as for
+  /// `write`.
   bool write_owned(ChannelId id, OwnedBuffer buffer);
   /// The consumer wants (`true`) or does not want (`false`) more data. What
   /// arrives while it does not is still delivered and counts against
@@ -131,11 +133,6 @@ class Session {
   struct WireId {
     std::array<std::byte, 16> bytes;
     friend bool operator==(const WireId&, const WireId&) = default;
-  };
-  struct WireIdHash {
-    WireIdHash() noexcept : seed(0) {}
-    std::uint64_t seed;
-    std::size_t operator()(const WireId& id) const noexcept;
   };
   /// One Data frame of the batch being written.
   struct Flight {
@@ -192,7 +189,7 @@ class Session {
   // output
   std::byte* put_header(const WireId& wire, std::uint8_t type, std::uint32_t size);
   bool random(std::byte* out, std::size_t size);
-  Block* take_block(Pool pool);
+  Block* take_block(Pool pool) noexcept;
   void recycle(Block* block) noexcept;
   static void destroy(Block* block) noexcept;
   Channel* accept_write(ChannelId id, std::size_t size);
@@ -202,7 +199,11 @@ class Session {
   // channels
   Channel* find(ChannelId id) noexcept;
   const Channel* find(ChannelId id) const noexcept;
-  std::optional<std::uint32_t> lookup(const WireId& wire);
+  std::optional<std::uint32_t> lookup(const WireId& wire) noexcept;
+  std::size_t table_home(const WireId& wire) const noexcept;
+  std::optional<std::uint32_t> table_find(const WireId& wire) const noexcept;
+  void table_insert(const WireId& wire, std::uint32_t index) noexcept;
+  void table_erase(const WireId& wire) noexcept;
   ChannelId handle(std::uint32_t index) const noexcept;
   void discard_queue(Channel& channel) noexcept;
   void leave_open(Channel& channel) noexcept;
@@ -252,7 +253,12 @@ class Session {
   // channels
   std::vector<Channel> channels_;
   std::vector<std::uint32_t> free_slots_;
-  std::unordered_map<WireId, std::uint32_t, WireIdHash> by_wire_;
+  // Channel ID to slot: open addressing with linear probing, sized once for
+  // `max_channels`, so that opening a channel never allocates. An entry is the
+  // slot plus one; 0 is empty.
+  std::vector<std::uint32_t> table_;
+  std::uint64_t table_seed_ = 0;
+  std::size_t table_used_ = 0;
   std::size_t draining_ = 0;
   TimePoint drain_min_{};
   WireId last_wire_{};

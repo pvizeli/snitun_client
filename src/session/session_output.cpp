@@ -56,17 +56,36 @@ bool Session::write(ChannelId id, std::span<const std::byte> data) {
   if (channel == nullptr) return false;
   if (data.empty()) return true;
 
-  const std::size_t size = data.size();
-  while (!data.empty()) {
-    Block* tail = channel->tail;
-    if (tail == nullptr || tail->room() == 0) {
-      tail = take_block(data.size() > small_block ? pool_large : pool_small);
-      append(*channel, tail);
+  // Every block is taken before a byte is queued, so that a write for which
+  // there is no memory leaves nothing behind.
+  const std::size_t room = channel->tail != nullptr ? channel->tail->room() : 0;
+  Block* fresh = nullptr;
+  Block** link = &fresh;
+  for (std::size_t rest = data.size() - std::min(data.size(), room); rest != 0;) {
+    Block* block = take_block(rest > small_block ? pool_large : pool_small);
+    if (block == nullptr) {
+      while (fresh != nullptr) recycle(std::exchange(fresh, fresh->next));
+      begin_close(id.index, std::make_error_code(std::errc::not_enough_memory));
+      return false;
     }
-    const std::size_t part = std::min(tail->room(), data.size());
-    std::memcpy(tail->space() + tail->write, data.data(), part);
-    tail->write += part;
+    *link = block;
+    link = &block->next;
+    rest -= std::min(rest, block->capacity);
+  }
+
+  const std::size_t size = data.size();
+  const auto fill = [&data](Block& block) noexcept {
+    const std::size_t part = std::min(block.room(), data.size());
+    std::memcpy(block.space() + block.write, data.data(), part);
+    block.write += part;
     data = data.subspan(part);
+  };
+  if (room != 0) fill(*channel->tail);
+  while (fresh != nullptr) {
+    Block* block = std::exchange(fresh, fresh->next);
+    block->next = nullptr;
+    fill(*block);
+    append(*channel, block);
   }
   enqueued(id.index, size);
   return true;
@@ -80,6 +99,11 @@ bool Session::write_owned(ChannelId id, OwnedBuffer buffer) {
     return channel != nullptr;
   }
   Block* carrier = take_block(pool_carrier);
+  if (carrier == nullptr) {
+    if (buffer.release != nullptr) buffer.release(buffer.owner);
+    begin_close(id.index, std::make_error_code(std::errc::not_enough_memory));
+    return false;
+  }
   carrier->bytes = buffer.data;
   carrier->write = buffer.size;
   carrier->release = buffer.release;
@@ -89,13 +113,15 @@ bool Session::write_owned(ChannelId id, OwnedBuffer buffer) {
   return true;
 }
 
-Session::Block* Session::take_block(Pool pool) {
+// Null if there is no memory.
+Session::Block* Session::take_block(Pool pool) noexcept {
   Block* block = free_blocks_[pool];
   if (block != nullptr) {
     free_blocks_[pool] = block->next;
     --free_count_[pool];
   } else {
-    block = static_cast<Block*>(::operator new(sizeof(Block) + capacities[pool]));
+    block = static_cast<Block*>(::operator new(sizeof(Block) + capacities[pool], std::nothrow));
+    if (block == nullptr) return nullptr;
   }
   *block = Block{};
   block->capacity = capacities[pool];

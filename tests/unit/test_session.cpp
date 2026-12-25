@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -431,6 +432,39 @@ TEST(token_buffer_stays_valid_until_the_batch_is_written) {
     CHECK(Bytes(p, p + batch[0].size) == harness::test_token());  // what a pending write reads
     h.session->batch_written(h.now);
   }
+}
+
+TEST(channel_table_survives_churn) {
+  // A small table, so that entries cluster and removals have to close gaps.
+  snitun::SessionConfig config;
+  config.max_channels = 8;
+  Harness h(1, config);
+  h.handshake();
+  std::map<unsigned, snitun::ChannelId> open;
+  std::uint32_t random = 12345;
+  const auto next = [&random] { return random = random * 1664525u + 1013904223u, random >> 8; };
+  for (int step = 0; step < 3000; ++step) {
+    const unsigned n = next() % 40;
+    if (open.contains(n)) {
+      h.feed(h.server.close(make_id(n)));
+      open.erase(n);
+    } else if (open.size() < 8) {
+      open[n] = h.open(n);
+    }
+    // Every open channel is found, and no closed one.
+    const unsigned probe = next() % 40;
+    const std::size_t calls = h.data_calls;
+    h.feed(h.server.data(make_id(probe), peer::pattern(3)));
+    CHECK(h.data_calls == calls + (open.contains(probe) ? 1 : 0));
+    for (const auto& [id, handle] : open) {
+      h.feed(h.server.data(make_id(id), peer::pattern(1)));
+      CHECK(h.received[Harness::key(handle)].back() == peer::pattern(1)[0]);
+    }
+    CHECK(h.data_calls == calls + (open.contains(probe) ? 1 : 0) + open.size());
+    h.flush();
+  }
+  CHECK(!h.end);
+  CHECK(h.session->stats().channels_open == open.size());
 }
 
 TEST(channel_table_hash_uses_the_whole_id) {

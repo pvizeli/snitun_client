@@ -17,15 +17,55 @@ Session::Channel* Session::find(ChannelId id) noexcept {
 
 const Session::Channel* Session::find(ChannelId id) const noexcept { return const_cast<Session*>(this)->find(id); }
 
-std::optional<std::uint32_t> Session::lookup(const WireId& wire) {
+std::optional<std::uint32_t> Session::lookup(const WireId& wire) noexcept {
   // Consecutive frames mostly belong to one channel.
   if (last_valid_ && last_wire_ == wire) return last_index_;
-  const auto it = by_wire_.find(wire);
-  if (it == by_wire_.end()) return std::nullopt;
+  const std::optional<std::uint32_t> index = table_find(wire);
+  if (!index) return std::nullopt;
   last_wire_ = wire;
-  last_index_ = it->second;
+  last_index_ = *index;
   last_valid_ = true;
-  return it->second;
+  return index;
+}
+
+std::size_t Session::table_home(const WireId& wire) const noexcept {
+  return static_cast<std::size_t>(hash_channel_id(wire.bytes.data(), table_seed_)) & (table_.size() - 1);
+}
+
+std::optional<std::uint32_t> Session::table_find(const WireId& wire) const noexcept {
+  const std::size_t mask = table_.size() - 1;
+  for (std::size_t at = table_home(wire); table_[at] != 0; at = (at + 1) & mask) {
+    if (channels_[table_[at] - 1].wire == wire) return table_[at] - 1;
+  }
+  return std::nullopt;
+}
+
+// The caller has checked that the ID is not in the table and that the table
+// has room (`table_used_ < max_channels`).
+void Session::table_insert(const WireId& wire, std::uint32_t index) noexcept {
+  const std::size_t mask = table_.size() - 1;
+  std::size_t at = table_home(wire);
+  while (table_[at] != 0) at = (at + 1) & mask;
+  table_[at] = index + 1;
+  ++table_used_;
+}
+
+void Session::table_erase(const WireId& wire) noexcept {
+  const std::size_t mask = table_.size() - 1;
+  std::size_t hole = table_home(wire);
+  while (table_[hole] != 0 && !(channels_[table_[hole] - 1].wire == wire)) hole = (hole + 1) & mask;
+  if (table_[hole] == 0) return;
+  // Close the gap: an entry further along moves back into it unless its home
+  // lies between the gap and itself, where a search for it would still start.
+  for (std::size_t at = (hole + 1) & mask; table_[at] != 0; at = (at + 1) & mask) {
+    const std::size_t home = table_home(channels_[table_[at] - 1].wire);
+    const bool stays = hole <= at ? (hole < home && home <= at) : (hole < home || home <= at);
+    if (stays) continue;
+    table_[hole] = table_[at];
+    hole = at;
+  }
+  table_[hole] = 0;
+  --table_used_;
 }
 
 std::optional<Address> Session::remote_address(ChannelId id) const noexcept {
@@ -85,7 +125,7 @@ void Session::release(std::uint32_t index) {
   if (channel.state == Channel::State::open) leave_open(channel);
   if (channel.state == Channel::State::flushing) --draining_;
   discard_queue(channel);
-  by_wire_.erase(channel.wire);
+  table_erase(channel.wire);
   last_valid_ = false;
 
   Channel fresh;

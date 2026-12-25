@@ -17,19 +17,24 @@ std::uint64_t hash_channel_id(const std::byte* id, std::uint64_t seed) noexcept 
   return value ^ (value >> 32);
 }
 
-std::size_t Session::WireIdHash::operator()(const WireId& id) const noexcept {
-  return static_cast<std::size_t>(hash_channel_id(id.bytes.data(), seed));
-}
-
 Session::Session(const SessionConfig& config, Credentials credentials, const Crypto& crypto, SessionEvents& events)
     : config_(config), credentials_(std::move(credentials)), crypto_(crypto), events_(events) {
   headers_.resize(max_batch_headers * header_size);
   buffers_.reserve(max_batch_buffers);
   flight_.reserve(max_batch_buffers / 2);
+  // Everything whose size follows from `max_channels` is taken here, so that
+  // no later call has to allocate for it.
   const std::size_t slots = std::max<std::size_t>(config_.max_channels, 1);
+  channels_.reserve(slots);
+  free_slots_.reserve(slots);
+  ended_channels_.reserve(slots);
+  flight_closes_.reserve(max_batch_control);
   ready_.reserve(slots);
   control_.reserve(slots);
   refusals_.reserve(max_refusals);
+  std::size_t table_size = 16;
+  while (table_size < slots * 2) table_size *= 2;  // at most half full
+  table_.assign(table_size, 0);
 }
 
 Session::~Session() {
@@ -72,9 +77,7 @@ std::error_code Session::start(TimePoint deadline) {
     ended_ = true;
     return errc::crypto_failed;
   }
-  WireIdHash hash;
-  std::memcpy(&hash.seed, seed.data(), sizeof hash.seed);
-  by_wire_ = std::unordered_map<WireId, std::uint32_t, WireIdHash>(0, hash);
+  std::memcpy(&table_seed_, seed.data(), sizeof table_seed_);
 
   handshake_ = Handshake::token;
   handshake_deadline_ = deadline;
@@ -112,7 +115,8 @@ void Session::teardown() {
     channel.state = Channel::State::free;
     ++channel.generation;
   }
-  by_wire_.clear();
+  std::fill(table_.begin(), table_.end(), 0u);
+  table_used_ = 0;
   last_valid_ = false;
   draining_ = 0;
   stats_.channels_open = 0;
