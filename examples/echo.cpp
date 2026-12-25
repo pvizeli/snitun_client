@@ -25,7 +25,7 @@ class Echo final : public snitun::ChannelHandler {
  public:
   explicit Echo(snitun::Channel channel) : channel_(std::move(channel)) {}
 
-  void on_data(std::span<const std::byte> data) override {
+  void on_data(std::span<const std::byte> data) noexcept override {
     // `data` is valid during this call only; write() copies it.
     channel_.write(data);
   }
@@ -34,10 +34,10 @@ class Echo final : public snitun::ChannelHandler {
   // drained (true). An echo's producer is its own input, so it asks the server
   // to stop and to go on sending. Data that was already on its way still
   // arrives after want_data(false) and is echoed like the rest.
-  void on_writable(bool writable) override { channel_.want_data(writable); }
+  void on_writable(bool writable) noexcept override { channel_.want_data(writable); }
 
   // Last call. The client drops its reference to this object afterwards.
-  void on_close(std::error_code ec) override {
+  void on_close(std::error_code ec) noexcept override {
     if (ec) std::printf("channel closed: %s\n", ec.message().c_str());
   }
 

@@ -27,24 +27,29 @@ struct SessionConfig {
 /// `close`, `abort`, `stop`, `set_access_list` and the const functions. It must not call `feed`,
 /// `next_batch`, `batch_written`, `on_time` or `transport_closed`, and it must
 /// not destroy the session.
+///
+/// Every callback is `noexcept`: the session is in the middle of its work when
+/// it calls one and an exception could not leave it in a defined state. An
+/// exception that escapes an implementation ends the program
+/// (`std::terminate`).
 class SessionEvents {
  public:
   /// The handshake answer is on its way; channels may follow.
-  virtual void on_established() = 0;
+  virtual void on_established() noexcept = 0;
   /// The server opened a channel. Return false to refuse it. The channel is
   /// usable inside the call. Nothing is reported for it before the call has
   /// returned true, and nothing at all after a refusal.
-  virtual bool on_channel(ChannelId id, const Address& remote) = 0;
+  virtual bool on_channel(ChannelId id, const Address& remote) noexcept = 0;
   /// Payload for an open channel. `data` is valid during the call. Data is
   /// delivered also after `want_data(id, false)`: the consumer must take it.
-  virtual void on_data(ChannelId id, std::span<const std::byte> data) = 0;
+  virtual void on_data(ChannelId id, std::span<const std::byte> data) noexcept = 0;
   /// The producer of this channel should stop (`false`) or may go on (`true`).
-  virtual void on_writable(ChannelId id, bool writable) = 0;
+  virtual void on_writable(ChannelId id, bool writable) noexcept = 0;
   /// Last call for an accepted channel, exactly once. An empty code: the peer
   /// closed it, or a local `close`/`abort` completed.
-  virtual void on_close(ChannelId id, std::error_code ec) = 0;
+  virtual void on_close(ChannelId id, std::error_code ec) noexcept = 0;
   /// Last call of the session, exactly once, after every `on_close`.
-  virtual void on_end(std::error_code ec) = 0;
+  virtual void on_end(std::error_code ec) noexcept = 0;
 
  protected:
   ~SessionEvents() = default;

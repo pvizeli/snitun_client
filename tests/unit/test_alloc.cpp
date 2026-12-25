@@ -35,9 +35,9 @@ struct Echo final : snitun::SessionEvents {
   snitun::Session* session = nullptr;
   std::size_t received = 0;
   bool owned = false;
-  void on_established() override {}
-  bool on_channel(snitun::ChannelId, const snitun::Address&) override { return true; }
-  void on_data(snitun::ChannelId id, std::span<const std::byte> data) override {
+  void on_established() noexcept override {}
+  bool on_channel(snitun::ChannelId, const snitun::Address&) noexcept override { return true; }
+  void on_data(snitun::ChannelId id, std::span<const std::byte> data) noexcept override {
     received += data.size();
     if (owned) {
       // The read buffer outlives the batch in this test, so it can be lent.
@@ -46,9 +46,9 @@ struct Echo final : snitun::SessionEvents {
       session->write(id, data);
     }
   }
-  void on_writable(snitun::ChannelId, bool) override {}
-  void on_close(snitun::ChannelId, std::error_code) override {}
-  void on_end(std::error_code) override {}
+  void on_writable(snitun::ChannelId, bool) noexcept override {}
+  void on_close(snitun::ChannelId, std::error_code) noexcept override {}
+  void on_end(std::error_code) noexcept override {}
 };
 
 }  // namespace

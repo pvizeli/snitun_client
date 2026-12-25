@@ -29,9 +29,9 @@ Status: **in development, no release yet.** The API can still change.
 
 struct Echo final : snitun::ChannelHandler {
   explicit Echo(snitun::Channel channel) : channel(std::move(channel)) {}
-  void on_data(std::span<const std::byte> data) override { channel.write(data); }
-  void on_writable(bool) override {}
-  void on_close(std::error_code) override {}
+  void on_data(std::span<const std::byte> data) noexcept override { channel.write(data); }
+  void on_writable(bool) noexcept override {}
+  void on_close(std::error_code) noexcept override {}
   snitun::Channel channel;
 };
 

@@ -48,7 +48,7 @@ class Forward final : public snitun::ChannelHandler, public std::enable_shared_f
     });
   }
 
-  void on_data(std::span<const std::byte> data) override {
+  void on_data(std::span<const std::byte> data) noexcept override {
     pending_.insert(pending_.end(), data.begin(), data.end());
     if (!input_stopped_ && pending_.size() > pending_high) {
       input_stopped_ = true;
@@ -57,12 +57,12 @@ class Forward final : public snitun::ChannelHandler, public std::enable_shared_f
     write_target();
   }
 
-  void on_writable(bool writable) override {
+  void on_writable(bool writable) noexcept override {
     writable_ = writable;
     if (writable && std::exchange(read_waiting_, false)) read_target();
   }
 
-  void on_close(std::error_code) override {
+  void on_close(std::error_code) noexcept override {
     channel_gone_ = true;
     // A Close ends both directions; what the channel delivered still goes out.
     if (!connected_ || (!writing_ && pending_.empty())) close_target();

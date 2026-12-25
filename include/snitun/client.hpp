@@ -72,16 +72,20 @@ class Channel {
 /// `on_close` has returned. Callbacks run on the client's executor and may call
 /// into the channel and the client, including `Client::stop()` and destroying
 /// the client.
+///
+/// The callbacks are `noexcept`: an exception that escapes one ends the program
+/// (`std::terminate`). The client is in the middle of its work when it calls
+/// them, so it could not go on in a defined state.
 class ChannelHandler {
  public:
   virtual ~ChannelHandler() = default;
   /// `data` is valid during the call.
-  virtual void on_data(std::span<const std::byte> data) = 0;
+  virtual void on_data(std::span<const std::byte> data) noexcept = 0;
   /// The producer should stop writing (`false`) or may go on (`true`).
-  virtual void on_writable(bool writable) = 0;
+  virtual void on_writable(bool writable) noexcept = 0;
   /// Last call. An empty code: the server closed the channel, or a local
   /// `close()`/`abort()` completed.
-  virtual void on_close(std::error_code ec) = 0;
+  virtual void on_close(std::error_code ec) noexcept = 0;
 };
 
 /// A SniTun client for one tunnel on a standalone-Asio executor.
@@ -91,6 +95,11 @@ class ChannelHandler {
 /// execution context must outlive the client. One `connect()` is one attempt;
 /// there is no automatic reconnect. After the attempt or the connection ended,
 /// `connect()` may be called again. docs/client.md has the details.
+///
+/// The callbacks given as `std::function` (`on_channel`, `on_disconnect`, the
+/// one of `connect`) must not throw either. Their type cannot say so, but the
+/// client calls them from `noexcept` code: an exception ends the program
+/// (`std::terminate`), as for `ChannelHandler`.
 class Client {
  public:
   /// Returns the handler for a new channel, or null to refuse it.

@@ -67,12 +67,12 @@ struct Input {
 std::uint64_t key(snitun::ChannelId id) { return (static_cast<std::uint64_t>(id.generation) << 32) | id.index; }
 
 struct Driver : snitun::SessionEvents {
-  void on_established() override {
+  void on_established() noexcept override {
     require(!ended);
     require(!established);
     established = true;
   }
-  bool on_channel(snitun::ChannelId id, const snitun::Address& remote) override {
+  bool on_channel(snitun::ChannelId id, const snitun::Address& remote) noexcept override {
     require(!ended);
     require(!remote.is_unspecified());
     const bool accept = (accept_mask & 7U) != 0;
@@ -88,22 +88,22 @@ struct Driver : snitun::SessionEvents {
     offered = 0;
     return accept;
   }
-  void on_data(snitun::ChannelId id, std::span<const std::byte> data) override {
+  void on_data(snitun::ChannelId id, std::span<const std::byte> data) noexcept override {
     require(!ended);
     require(open.contains(key(id)));
     require(!data.empty());
     react(id);
   }
-  void on_writable(snitun::ChannelId id, bool) override {
+  void on_writable(snitun::ChannelId id, bool) noexcept override {
     require(!ended);
     require(open.contains(key(id)) && key(id) != offered);
     react(id);
   }
-  void on_close(snitun::ChannelId id, std::error_code) override {
+  void on_close(snitun::ChannelId id, std::error_code) noexcept override {
     require(!ended);
     require(open.erase(key(id)) == 1);
   }
-  void on_end(std::error_code ec) override {
+  void on_end(std::error_code ec) noexcept override {
     require(!ended);
     require(open.empty());
     require(static_cast<bool>(ec));

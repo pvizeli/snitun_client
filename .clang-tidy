@@ -3,7 +3,6 @@ Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
-  -bugprone-exception-escape,
   -bugprone-implicit-widening-of-multiplication-result,
   cert-err34-c,
   clang-analyzer-*,

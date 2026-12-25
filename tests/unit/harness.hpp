@@ -63,36 +63,36 @@ struct Harness : snitun::SessionEvents {
         session(std::make_unique<snitun::Session>(config, credentials(version), snitun::evp_crypto(), *this)) {}
 
   // --- events ---
-  void on_established() override {
+  void on_established() noexcept override {
     log.push_back("established");
     if (established_hook) established_hook();
   }
-  bool on_channel(snitun::ChannelId id, const snitun::Address& remote) override {
+  bool on_channel(snitun::ChannelId id, const snitun::Address& remote) noexcept override {
     log.push_back("channel " + std::to_string(id.index));
     channels.push_back(id);
     addresses.push_back(remote);
     return channel_hook ? channel_hook(id) : true;
   }
-  void on_data(snitun::ChannelId id, std::span<const std::byte> data) override {
+  void on_data(snitun::ChannelId id, std::span<const std::byte> data) noexcept override {
     CHECK(!closed.contains(key(id)));
     Bytes& all = received[key(id)];
     all.insert(all.end(), data.begin(), data.end());
     ++data_calls;
     if (data_hook) data_hook(id, data);
   }
-  void on_writable(snitun::ChannelId id, bool writable) override {
+  void on_writable(snitun::ChannelId id, bool writable) noexcept override {
     CHECK(!closed.contains(key(id)));
     log.push_back("writable " + std::to_string(id.index) + (writable ? " yes" : " no"));
     if (writable_hook) writable_hook(id, writable);
   }
-  void on_close(snitun::ChannelId id, std::error_code ec) override {
+  void on_close(snitun::ChannelId id, std::error_code ec) noexcept override {
     CHECK(!closed.contains(key(id)));
     CHECK(!end);
     closed[key(id)] = ec;
     log.push_back("close " + std::to_string(id.index) + " " + std::to_string(ec.value()));
     if (close_hook) close_hook(id, ec);
   }
-  void on_end(std::error_code ec) override {
+  void on_end(std::error_code ec) noexcept override {
     CHECK(!end);
     end = ec;
     log.push_back("end " + std::to_string(ec.value()));

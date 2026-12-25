@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <algorithm>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "harness.hpp"
 
@@ -1456,6 +1458,33 @@ TEST(refused_channel_never_gets_on_writable) {
   CHECK(!h.has_log("writable 0 no"));
   CHECK(h.sent_data(1).empty());
   CHECK(h.frames(peer::type_close).size() == 1);
+}
+
+// The callbacks are noexcept, so the session never has to survive one that
+// throws: the program ends where the exception left the callback.
+static_assert(noexcept(std::declval<snitun::SessionEvents&>().on_established()));
+static_assert(noexcept(std::declval<snitun::SessionEvents&>().on_channel({}, std::declval<const snitun::Address&>())));
+static_assert(noexcept(std::declval<snitun::SessionEvents&>().on_data({}, {})));
+static_assert(noexcept(std::declval<snitun::SessionEvents&>().on_writable({}, true)));
+static_assert(noexcept(std::declval<snitun::SessionEvents&>().on_close({}, {})));
+static_assert(noexcept(std::declval<snitun::SessionEvents&>().on_end({})));
+
+TEST(exception_from_a_callback_terminates) {
+  CHECK(check::terminates([] {
+    Harness h(1);
+    h.handshake();
+    h.open(1);
+    h.data_hook = [](snitun::ChannelId, std::span<const std::byte>) { throw std::runtime_error("user"); };
+    h.feed(h.server.data(make_id(1), peer::pattern(10)));
+  }));
+  CHECK(check::terminates([] {
+    Harness h(1);
+    h.handshake();
+    const auto a = h.open(1);
+    h.session->abort(a);
+    h.close_hook = [](snitun::ChannelId, std::error_code) { throw std::runtime_error("user"); };
+    h.flush();
+  }));
 }
 
 TEST(stop_from_inside_every_callback) {

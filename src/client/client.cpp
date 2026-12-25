@@ -186,7 +186,11 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
   }
 
   // The end of the attempt: before a session exists, or from Session::on_end.
-  void finish(std::error_code ec) {
+  // noexcept like the session callbacks: a user callback that throws from here
+  // ends the program at this point, not somewhere inside the executor. The
+  // same goes for Asio running out of memory in post().
+  // NOLINTNEXTLINE(bugprone-exception-escape): ending the program is the contract
+  void finish(std::error_code ec) noexcept {
     if (std::exchange(finished, true)) return;
     if (session != nullptr) impl->last_stats = session->stats();
     std::error_code ignored;
@@ -210,13 +214,13 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
   }
 
   // --- SessionEvents ---
-  void on_established() override {
+  void on_established() noexcept override {
     connected = true;
     if (impl->destroyed) return;
     if (auto done = std::exchange(impl->connect_done, {})) done({});
   }
 
-  bool on_channel(ChannelId channel, const Address&) override {
+  bool on_channel(ChannelId channel, const Address&) noexcept override {
     if (impl->destroyed || !impl->accept) return false;
     Channel handle_;
     handle_.impl_ = impl;
@@ -238,21 +242,21 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
     return !impl->destroyed && channel.index < handlers.size() ? handlers[channel.index].get() : nullptr;
   }
 
-  void on_data(ChannelId channel, std::span<const std::byte> data) override {
+  void on_data(ChannelId channel, std::span<const std::byte> data) noexcept override {
     if (ChannelHandler* handler = handler_of(channel)) handler->on_data(data);
   }
 
-  void on_writable(ChannelId channel, bool writable) override {
+  void on_writable(ChannelId channel, bool writable) noexcept override {
     if (ChannelHandler* handler = handler_of(channel)) handler->on_writable(writable);
   }
 
-  void on_close(ChannelId channel, std::error_code ec) override {
+  void on_close(ChannelId channel, std::error_code ec) noexcept override {
     const std::shared_ptr<ChannelHandler> handler = std::move(handlers[channel.index]);
     handlers[channel.index].reset();
     if (!impl->destroyed && handler != nullptr) handler->on_close(ec);
   }
 
-  void on_end(std::error_code ec) override { finish(ec); }
+  void on_end(std::error_code ec) noexcept override { finish(ec); }
 
   std::shared_ptr<ClientImpl> impl;
   const std::uint64_t id;
@@ -356,6 +360,7 @@ void Channel::abort() {
 Client::Client(asio::any_io_executor executor, Options options)
     : impl_(std::make_shared<detail::ClientImpl>(std::move(executor), std::move(options))) {}
 
+// NOLINTNEXTLINE(bugprone-exception-escape): out of memory in post() ends the program
 Client::~Client() {
   impl_->destroyed = true;
   // The callbacks may own what keeps the user's objects alive; they are
@@ -382,7 +387,7 @@ void Client::connect(Credentials credentials, std::function<void(std::error_code
   }
   if (refused) {
     // Not from inside connect(), and not after the client is gone.
-    asio::post(impl_->executor, [impl = impl_, done = std::move(done), refused] {
+    asio::post(impl_->executor, [impl = impl_, done = std::move(done), refused]() noexcept {
       if (!impl->destroyed && done) done(refused);
     });
     return;

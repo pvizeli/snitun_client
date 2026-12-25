@@ -2,6 +2,7 @@
 // Client against a scripted server on a loopback socket, in one io_context.
 #include <chrono>
 #include <optional>
+#include <stdexcept>
 
 #include <asio/as_tuple.hpp>
 #include <asio/awaitable.hpp>
@@ -123,13 +124,13 @@ struct Events {
 
 struct Echo final : snitun::ChannelHandler {
   explicit Echo(snitun::Channel ch) : channel(std::move(ch)) {}
-  void on_data(std::span<const std::byte> data) override {
+  void on_data(std::span<const std::byte> data) noexcept override {
     received.insert(received.end(), data.begin(), data.end());
     if (data_hook) data_hook();
     if (echo) channel.write(data);
   }
-  void on_writable(bool) override {}
-  void on_close(std::error_code ec) override {
+  void on_writable(bool) noexcept override {}
+  void on_close(std::error_code ec) noexcept override {
     CHECK(!closed);
     closed = ec;
     if (close_hook) close_hook();
@@ -144,9 +145,9 @@ struct Echo final : snitun::ChannelHandler {
 
 /// Records what a channel is told; does nothing else.
 struct Recorder final : snitun::ChannelHandler {
-  void on_data(std::span<const std::byte>) override {}
-  void on_writable(bool writable) override { writable_calls.push_back(writable); }
-  void on_close(std::error_code) override {}
+  void on_data(std::span<const std::byte>) noexcept override {}
+  void on_writable(bool writable) noexcept override { writable_calls.push_back(writable); }
+  void on_close(std::error_code) noexcept override {}
   std::vector<bool> writable_calls;
 };
 
@@ -788,6 +789,48 @@ TEST(burst_of_blocked_callers_keeps_the_tunnel) {
   CHECK(!f.events.disconnected);
   CHECK(!live.closed);
   CHECK(f.server.count(peer::type_close) + f.client->stats().refusals_dropped == 1100);
+}
+
+static_assert(noexcept(std::declval<snitun::ChannelHandler&>().on_data({})));
+static_assert(noexcept(std::declval<snitun::ChannelHandler&>().on_writable(true)));
+static_assert(noexcept(std::declval<snitun::ChannelHandler&>().on_close({})));
+
+TEST(exception_from_a_callback_terminates) {
+  // A channel handler.
+  CHECK(check::terminates([] {
+    Fixture f;
+    f.establish();
+    Echo& echo = f.open(1);
+    echo.data_hook = [] { throw std::runtime_error("user"); };
+    f.server.send(f.server.codec->data(make_id(1), Bytes(100)));
+    run_until(f.io, [&] { return false; });
+  }));
+  // The std::function callbacks: connect, on_channel, on_disconnect.
+  CHECK(check::terminates([] {
+    Fixture f;
+    f.connect_hook = [] { throw std::runtime_error("user"); };
+    f.establish();
+  }));
+  CHECK(check::terminates([] {
+    Fixture f;
+    f.establish();
+    f.connect_hook = [] { throw std::runtime_error("user"); };
+    f.connect();  // refused, because a connection exists
+    run_until(f.io, [&] { return false; });
+  }));
+  CHECK(check::terminates([] {
+    Fixture f;
+    f.establish();
+    f.accept_hook = [] { throw std::runtime_error("user"); };
+    f.server.send(f.server.codec->open4(make_id(1), 198, 51, 100, 7));
+    run_until(f.io, [&] { return false; });
+  }));
+  CHECK(check::terminates([] {
+    Fixture f;
+    f.establish();
+    f.disconnect_hook = [] { throw std::runtime_error("user"); };
+    f.client->stop();
+  }));
 }
 
 CHECK_MAIN()

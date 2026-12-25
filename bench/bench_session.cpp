@@ -35,15 +35,15 @@ using std::chrono::duration;
 constexpr unsigned channel_count = 8;
 
 struct Sink final : snitun::SessionEvents {
-  void on_established() override {}
-  bool on_channel(snitun::ChannelId id, const snitun::Address&) override {
+  void on_established() noexcept override {}
+  bool on_channel(snitun::ChannelId id, const snitun::Address&) noexcept override {
     channels.push_back(id);
     return true;
   }
-  void on_data(snitun::ChannelId, std::span<const std::byte> data) override { received += data.size(); }
-  void on_writable(snitun::ChannelId, bool) override {}
-  void on_close(snitun::ChannelId, std::error_code) override { failed = true; }
-  void on_end(std::error_code) override { failed = true; }
+  void on_data(snitun::ChannelId, std::span<const std::byte> data) noexcept override { received += data.size(); }
+  void on_writable(snitun::ChannelId, bool) noexcept override {}
+  void on_close(snitun::ChannelId, std::error_code) noexcept override { failed = true; }
+  void on_end(std::error_code) noexcept override { failed = true; }
 
   std::vector<snitun::ChannelId> channels;
   std::size_t received = 0;
