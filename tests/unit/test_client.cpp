@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: MPL-2.0
+// Client against a scripted server on a loopback socket, in one io_context.
+#include <chrono>
+#include <optional>
+
+#include <asio/io_context.hpp>
+#include <asio/ip/tcp.hpp>
+#include <asio/post.hpp>
+#include <asio/write.hpp>
+
+#include "harness.hpp"
+#include "snitun/client.hpp"
+
+using asio::ip::tcp;
+using peer::Bytes;
+using peer::make_id;
+using snitun::errc;
+using namespace std::chrono_literals;
+
+namespace {
+
+// Runs the loop until `done()` holds. False after five seconds.
+template <typename Done>
+bool run_until(asio::io_context& io, Done done) {
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!done()) {
+    if (std::chrono::steady_clock::now() > deadline) return false;
+    io.restart();
+    io.run_one_for(20ms);
+  }
+  return true;
+}
+
+struct Connection {
+  explicit Connection(tcp::socket s) : socket(std::move(s)) {}
+  tcp::socket socket;
+  Bytes input;
+  std::array<std::byte, 65536> chunk{};
+  bool closed = false;
+};
+
+struct Server {
+  Server(asio::io_context& context, unsigned version)
+      : io(context), acceptor(context, tcp::endpoint(asio::ip::address_v4::loopback(), 0)), version_(version) {
+    accept();
+  }
+
+  std::uint16_t port() const { return acceptor.local_endpoint().port(); }
+
+  void accept() {
+    acceptor.async_accept([this](std::error_code ec, tcp::socket socket) {
+      if (ec) return;
+      connections.push_back(std::make_shared<Connection>(std::move(socket)));
+      codec = std::make_unique<peer::Server>(harness::test_key(), harness::test_iv(), version_);
+      read(connections.back());
+      accept();
+    });
+  }
+
+  void read(const std::shared_ptr<Connection>& connection) {
+    connection->socket.async_read_some(
+        asio::buffer(connection->chunk), [this, connection](std::error_code ec, std::size_t size) {
+          if (ec) {
+            connection->closed = true;
+            return;
+          }
+          connection->input.insert(connection->input.end(), connection->chunk.begin(),
+                                   connection->chunk.begin() + static_cast<std::ptrdiff_t>(size));
+          read(connection);
+        });
+  }
+
+  Connection& last() { return *connections.back(); }
+  void send(const Bytes& bytes) { asio::write(last().socket, asio::buffer(bytes)); }
+
+  /// Plays the server's part of the handshake on the newest connection.
+  void handshake(std::size_t expected_connections = 1) {
+    REQUIRE(run_until(io, [&] { return connections.size() == expected_connections; }));
+    const Bytes token = harness::test_token();
+    REQUIRE(run_until(io, [&] { return last().input.size() >= token.size(); }));
+    CHECK(last().input == token);
+    last().input.clear();
+    send(codec->challenge());
+    REQUIRE(run_until(io, [&] { return last().input.size() >= 32; }));
+    CHECK(codec->answer_matches(last().input));
+    last().input.clear();
+  }
+
+  /// Decodes what arrived and returns the payload sent on channel `n`.
+  Bytes data_for(unsigned n) {
+    codec->absorb(last().input);
+    last().input.clear();
+    Bytes out;
+    for (const peer::Frame& frame : codec->frames) {
+      if (frame.type == peer::type_data && frame.id == make_id(n)) peer::append(out, frame.payload);
+    }
+    return out;
+  }
+
+  std::size_t count(std::uint8_t type) {
+    data_for(0);
+    std::size_t total = 0;
+    for (const peer::Frame& frame : codec->frames) total += frame.type == type ? 1 : 0;
+    return total;
+  }
+
+  asio::io_context& io;
+  tcp::acceptor acceptor;
+  std::vector<std::shared_ptr<Connection>> connections;
+  std::unique_ptr<peer::Server> codec;
+  unsigned version_;
+};
+
+struct Events {
+  std::optional<std::error_code> connected;
+  std::optional<std::error_code> disconnected;
+};
+
+struct Echo final : snitun::ChannelHandler {
+  explicit Echo(snitun::Channel ch) : channel(std::move(ch)) {}
+  void on_data(std::span<const std::byte> data) override {
+    received.insert(received.end(), data.begin(), data.end());
+    if (data_hook) data_hook();
+    channel.write(data);
+  }
+  void on_writable(bool) override {}
+  void on_close(std::error_code ec) override {
+    CHECK(!closed);
+    closed = ec;
+    if (close_hook) close_hook();
+  }
+  snitun::Channel channel;
+  Bytes received;
+  std::optional<std::error_code> closed;
+  std::function<void()> data_hook;
+  std::function<void()> close_hook;
+};
+
+snitun::Options options_for(const Server& server) {
+  snitun::Options options;
+  options.host = "127.0.0.1";
+  options.port = server.port();
+  options.connect_timeout = 5s;
+  return options;
+}
+
+struct Fixture {
+  explicit Fixture(unsigned version = 1)
+      : server(io, version), client(std::make_unique<snitun::Client>(io.get_executor(), options_for(server))) {
+    client->on_channel([this](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
+      if (refuse) return nullptr;
+      handlers.push_back(std::make_shared<Echo>(std::move(channel)));
+      if (accept_hook) accept_hook();
+      return handlers.back();
+    });
+    client->on_disconnect([this](std::error_code ec) {
+      CHECK(!events.disconnected);
+      events.disconnected = ec;
+      if (disconnect_hook) disconnect_hook();
+    });
+  }
+
+  void connect() {
+    events = {};
+    client->connect(harness::credentials(server.version_), [this](std::error_code ec) {
+      CHECK(!events.connected);
+      events.connected = ec;
+      if (connect_hook) connect_hook();
+    });
+  }
+
+  void establish(std::size_t expected_connections = 1) {
+    connect();
+    CHECK(!events.connected);  // never from inside connect()
+    server.handshake(expected_connections);
+    REQUIRE(run_until(io, [&] { return events.connected.has_value(); }));
+    REQUIRE(!*events.connected);
+    CHECK(client->connected());
+  }
+
+  Echo& open(unsigned n) {
+    const std::size_t before = handlers.size();
+    server.send(server.codec->open4(make_id(n), 198, 51, 100, 7));
+    REQUIRE(run_until(io, [&] { return handlers.size() == before + 1; }));
+    return *handlers.back();
+  }
+
+  asio::io_context io;
+  Server server;
+  std::unique_ptr<snitun::Client> client;
+  Events events;
+  std::vector<std::shared_ptr<Echo>> handlers;
+  bool refuse = false;
+  std::function<void()> accept_hook;
+  std::function<void()> connect_hook;
+  std::function<void()> disconnect_hook;
+};
+
+}  // namespace
+
+TEST(connects_and_carries_a_channel) {
+  for (unsigned version = 0; version <= 2; ++version) {
+    Fixture f(version);
+    f.establish();
+    Echo& echo = f.open(1);
+    CHECK(echo.channel.remote_address() == asio::ip::make_address("198.51.100.7"));
+
+    const Bytes payload = peer::pattern(50'000);
+    f.server.send(f.server.codec->data(make_id(1), payload));
+    Bytes back;
+    REQUIRE(run_until(f.io, [&] {
+      peer::append(back, f.server.data_for(1));
+      f.server.codec->frames.clear();
+      return back.size() >= payload.size();
+    }));
+    CHECK(back == payload);
+    CHECK(echo.received == payload);
+    CHECK(f.client->stats().bytes_received == payload.size());
+    CHECK(f.client->stats().channels_open == 1);
+
+    f.server.send(f.server.codec->close(make_id(1)));
+    REQUIRE(run_until(f.io, [&] { return echo.closed.has_value(); }));
+    CHECK(!*echo.closed);
+    CHECK(!echo.channel.write(payload));
+    CHECK(echo.channel.remote_address().is_unspecified());
+
+    f.client->stop();
+    REQUIRE(f.events.disconnected.has_value());
+    CHECK(*f.events.disconnected == errc::stopped);
+    CHECK(!f.client->connected());
+    CHECK(f.client->stats().bytes_received == payload.size());  // kept after the end
+    REQUIRE(run_until(f.io, [&] { return f.server.last().closed; }));
+  }
+}
+
+TEST(ipv6_caller_address_on_v2) {
+  Fixture f(2);
+  f.establish();
+  snitun::Address address;
+  address.family = snitun::Address::Family::v6;
+  address.bytes = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x42};
+  f.server.send(f.server.codec->open(make_id(1), address));
+  REQUIRE(run_until(f.io, [&] { return f.handlers.size() == 1; }));
+  CHECK(f.handlers[0]->channel.remote_address() == asio::ip::make_address("2001:db8::42"));
+}
+
+TEST(refused_channel_gets_close) {
+  Fixture f;
+  f.establish();
+  f.refuse = true;
+  f.server.send(f.server.codec->open4(make_id(1)));
+  REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_close) == 1; }));
+  CHECK(f.handlers.empty());
+  CHECK(f.client->stats().channels_refused == 1);
+
+  // Without a callback every channel is refused.
+  f.client->on_channel(nullptr);
+  f.server.send(f.server.codec->open4(make_id(2)));
+  REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_close) == 2; }));
+}
+
+TEST(access_list_applies_to_new_channels) {
+  Fixture f;
+  snitun::Network net;
+  net.address.bytes = {198, 51, 100, 0};
+  net.prefix_length = 24;
+  f.client->set_access_list(snitun::AccessList{snitun::AccessList::Action::block, {net}});
+  f.establish();
+  f.server.send(f.server.codec->open4(make_id(1), 198, 51, 100, 7));
+  REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_close) == 1; }));
+  CHECK(f.handlers.empty());
+  f.client->set_access_list(std::nullopt);
+  f.open(2);
+}
+
+TEST(close_flushes_and_abort_discards) {
+  Fixture f;
+  f.establish();
+  Echo& first = f.open(1);
+  const Bytes payload = peer::pattern(200'000);
+  CHECK(first.channel.write(payload));
+  first.channel.close();
+  CHECK(!first.channel.write(payload));
+  REQUIRE(run_until(f.io, [&] { return first.closed.has_value(); }));
+  CHECK(!*first.closed);
+  REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_close) == 1; }));
+  CHECK(f.server.data_for(1) == payload);
+
+  Echo& second = f.open(2);
+  second.channel.want_data(false);
+  second.channel.want_data(true);
+  second.channel.abort();
+  REQUIRE(run_until(f.io, [&] { return second.closed.has_value(); }));
+  CHECK(f.server.count(peer::type_close) == 2);
+  // Outside a callback a call is written at once, so the Pause went out. The
+  // Resume was still waiting when the channel was aborted: Close replaces it.
+  CHECK(f.server.count(peer::type_pause) == 1);
+  CHECK(f.server.count(peer::type_resume) == 0);
+}
+
+TEST(server_closing_during_the_handshake_fails_the_connect) {
+  Fixture f;
+  f.connect();
+  REQUIRE(run_until(f.io, [&] { return f.server.connections.size() == 1 && !f.server.last().input.empty(); }));
+  f.server.last().socket.close();
+  REQUIRE(run_until(f.io, [&] { return f.events.connected.has_value(); }));
+  CHECK(*f.events.connected == errc::handshake_closed);
+  CHECK(!f.events.disconnected);
+  CHECK(!f.client->connected());
+}
+
+TEST(connect_times_out_when_the_server_stays_silent) {
+  asio::io_context io;
+  Server server(io, 1);
+  snitun::Options options = options_for(server);
+  options.connect_timeout = 150ms;
+  snitun::Client client(io.get_executor(), options);
+  std::optional<std::error_code> result;
+  const auto started = std::chrono::steady_clock::now();
+  client.connect(harness::credentials(1), [&](std::error_code ec) { result = ec; });
+  REQUIRE(run_until(io, [&] { return result.has_value(); }));
+  CHECK(*result == errc::timeout);
+  CHECK(std::chrono::steady_clock::now() - started >= 150ms);
+  REQUIRE(run_until(io, [&] { return !server.connections.empty() && server.last().closed; }));
+}
+
+TEST(connect_failures_before_the_handshake) {
+  asio::io_context io;
+  std::uint16_t dead_port;
+  {
+    tcp::acceptor probe(io, tcp::endpoint(asio::ip::address_v4::loopback(), 0));
+    dead_port = probe.local_endpoint().port();
+  }
+  snitun::Options options;
+  options.host = "127.0.0.1";
+  options.port = dead_port;
+  options.connect_timeout = 5s;
+  {
+    snitun::Client client(io.get_executor(), options);
+    std::optional<std::error_code> result;
+    client.connect(harness::credentials(1), [&](std::error_code ec) { result = ec; });
+    REQUIRE(run_until(io, [&] { return result.has_value(); }));
+    CHECK(*result == errc::connect_failed);
+  }
+  {
+    options.host = "not a host name";
+    snitun::Client client(io.get_executor(), options);
+    std::optional<std::error_code> result;
+    client.connect(harness::credentials(1), [&](std::error_code ec) { result = ec; });
+    REQUIRE(run_until(io, [&] { return result.has_value(); }));
+    CHECK(*result == errc::resolve_failed);
+  }
+  {  // bad credentials: reported from the executor, and nothing is connected
+    snitun::Client client(io.get_executor(), options);
+    std::optional<std::error_code> result;
+    client.connect(harness::credentials(7), [&](std::error_code ec) { result = ec; });
+    CHECK(!result);
+    REQUIRE(run_until(io, [&] { return result.has_value(); }));
+    CHECK(*result == errc::unsupported_version);
+  }
+}
+
+TEST(second_connect_is_refused_while_one_is_active) {
+  Fixture f;
+  f.connect();
+  std::optional<std::error_code> second;
+  f.client->connect(harness::credentials(1), [&](std::error_code ec) { second = ec; });
+  REQUIRE(run_until(f.io, [&] { return second.has_value(); }));
+  CHECK(*second == std::errc::operation_in_progress);
+  f.server.handshake();
+  REQUIRE(run_until(f.io, [&] { return f.events.connected.has_value(); }));
+  second.reset();
+  f.client->connect(harness::credentials(1), [&](std::error_code ec) { second = ec; });
+  REQUIRE(run_until(f.io, [&] { return second.has_value(); }));
+  CHECK(*second == std::errc::already_connected);
+  CHECK(f.client->connected());
+}
+
+TEST(stop_while_connecting_fails_the_connect_with_stopped) {
+  Fixture f;
+  f.connect();
+  f.client->stop();
+  REQUIRE(f.events.connected.has_value());
+  CHECK(*f.events.connected == errc::stopped);
+  f.client->stop();  // nothing left to stop
+
+  // Later, during the handshake.
+  f.connect();
+  REQUIRE(run_until(f.io, [&] { return !f.server.connections.empty() && !f.server.last().input.empty(); }));
+  f.client->stop();
+  CHECK(*f.events.connected == errc::stopped);
+  CHECK(!f.events.disconnected);
+}
+
+TEST(lost_connection_ends_channels_then_reports_disconnect) {
+  Fixture f;
+  f.establish();
+  Echo& echo = f.open(1);
+  std::vector<std::string> order;
+  echo.close_hook = [&] { order.push_back("close"); };
+  f.disconnect_hook = [&] { order.push_back("disconnect"); };
+  f.server.last().socket.close();
+  REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+  CHECK(*f.events.disconnected == errc::connection_lost);
+  REQUIRE(echo.closed.has_value());
+  CHECK(*echo.closed == errc::connection_lost);
+  CHECK(order == (std::vector<std::string>{"close", "disconnect"}));
+}
+
+TEST(protocol_violation_disconnects) {
+  Fixture f;
+  f.establish();
+  f.server.send(f.server.codec->raw(make_id(1), 0x77, 0, {}, {}));
+  REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+  CHECK(*f.events.disconnected == errc::protocol_error);
+  REQUIRE(run_until(f.io, [&] { return f.server.last().closed; }));
+}
+
+TEST(reconnect_reuses_the_client_and_old_handles_stay_dead) {
+  Fixture f;
+  f.establish();
+  Echo& old = f.open(1);
+  snitun::Channel old_channel = old.channel;
+  f.disconnect_hook = [&] {
+    // Reconnect from inside on_disconnect.
+    f.disconnect_hook = nullptr;
+    f.client->connect(harness::credentials(1), [&](std::error_code ec) { f.events.connected = ec; });
+  };
+  f.events.connected.reset();
+  f.server.last().socket.close();
+  REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+  f.server.handshake(2);
+  REQUIRE(run_until(f.io, [&] { return f.events.connected.has_value(); }));
+  CHECK(!*f.events.connected);
+
+  Echo& fresh = f.open(1);  // same slot, same wire ID, new connection
+  CHECK(!old_channel.write(peer::to_bytes("stale")));
+  old_channel.abort();
+  old_channel.close();
+  old_channel.want_data(false);
+  CHECK(old_channel.remote_address().is_unspecified());
+  CHECK(fresh.channel.write(peer::to_bytes("fresh")));
+  REQUIRE(run_until(f.io, [&] { return f.server.data_for(1) == peer::to_bytes("fresh"); }));
+  CHECK(f.server.count(peer::type_close) == 0);
+  CHECK(!fresh.closed);
+}
+
+TEST(stop_from_inside_callbacks) {
+  {  // inside the connect callback
+    Fixture f;
+    f.connect_hook = [&] { f.client->stop(); };
+    f.connect();
+    f.server.handshake();
+    REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+    CHECK(*f.events.disconnected == errc::stopped);
+  }
+  {  // inside accept
+    Fixture f;
+    f.establish();
+    f.accept_hook = [&] { f.client->stop(); };
+    f.server.send(f.server.codec->open4(make_id(1)));
+    REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+    REQUIRE(f.handlers.size() == 1);
+    CHECK(f.handlers[0]->closed == std::error_code(errc::stopped));
+  }
+  {  // inside on_data
+    Fixture f;
+    f.establish();
+    Echo& echo = f.open(1);
+    echo.data_hook = [&] { f.client->stop(); };
+    f.server.send(f.server.codec->data(make_id(1), peer::pattern(100)));
+    REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+    CHECK(echo.closed == std::error_code(errc::stopped));
+    CHECK(!echo.channel.write(peer::pattern(1)));
+  }
+  {  // inside on_close
+    Fixture f;
+    f.establish();
+    Echo& echo = f.open(1);
+    Echo& other = f.open(2);
+    echo.close_hook = [&] { f.client->stop(); };
+    f.server.send(f.server.codec->close(make_id(1)));
+    REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+    CHECK(other.closed == std::error_code(errc::stopped));
+  }
+}
+
+TEST(destroying_the_client_inside_callbacks) {
+  {  // inside the connect callback
+    Fixture f;
+    f.connect_hook = [&] { f.client.reset(); };
+    f.connect();
+    f.server.handshake();
+    REQUIRE(run_until(f.io, [&] { return f.server.last().closed; }));
+    CHECK(!f.events.disconnected);  // no callback after destruction
+  }
+  {  // inside accept
+    Fixture f;
+    f.establish();
+    f.accept_hook = [&] { f.client.reset(); };
+    f.server.send(f.server.codec->open4(make_id(1)));
+    REQUIRE(run_until(f.io, [&] { return f.server.last().closed; }));
+    CHECK(!f.handlers[0]->closed);
+    CHECK(!f.handlers[0]->channel.write(peer::pattern(1)));
+  }
+  {  // inside on_data, with another channel open and more input in the same read
+    Fixture f;
+    f.establish();
+    Echo& echo = f.open(1);
+    Echo& other = f.open(2);
+    echo.data_hook = [&] { f.client.reset(); };
+    Bytes input = f.server.codec->data(make_id(1), peer::pattern(100));
+    peer::append(input, f.server.codec->data(make_id(2), peer::pattern(100)));
+    f.server.send(input);
+    REQUIRE(run_until(f.io, [&] { return f.server.last().closed; }));
+    CHECK(other.received.empty());
+    CHECK(!other.closed);
+    CHECK(!echo.closed);
+  }
+  {  // inside on_close
+    Fixture f;
+    f.establish();
+    Echo& echo = f.open(1);
+    echo.close_hook = [&] { f.client.reset(); };
+    f.server.send(f.server.codec->close(make_id(1)));
+    REQUIRE(run_until(f.io, [&] { return f.server.last().closed; }));
+  }
+  {  // inside on_disconnect
+    Fixture f;
+    f.establish();
+    f.open(1);
+    f.disconnect_hook = [&] { f.client.reset(); };
+    f.server.last().socket.close();
+    REQUIRE(run_until(f.io, [&] { return f.events.disconnected.has_value(); }));
+    f.io.restart();
+    f.io.run_for(20ms);
+  }
+  {  // while connecting, from outside
+    Fixture f;
+    f.connect();
+    f.client.reset();
+    f.io.restart();
+    f.io.run_for(50ms);
+    CHECK(!f.events.connected);
+  }
+}
+
+TEST(a_handle_outlives_the_client) {
+  snitun::Channel kept;
+  {
+    Fixture f;
+    f.establish();
+    kept = f.open(1).channel;
+    CHECK(kept.write(peer::pattern(10)));
+  }
+  CHECK(!kept.write(peer::pattern(10)));
+  kept.close();
+  kept.abort();
+  CHECK(kept.remote_address().is_unspecified());
+  snitun::Channel empty;
+  CHECK(!empty.write(peer::pattern(1)));
+  empty.close();
+}
+
+TEST(writes_from_one_callback_leave_in_one_piece) {
+  // Three writes inside one on_data: one Data frame, not three, because output
+  // is written when the callback has returned.
+  Fixture f;
+  f.establish();
+  Echo& echo = f.open(1);
+  echo.data_hook = [&] {
+    echo.channel.write(peer::to_bytes("a"));
+    echo.channel.write(peer::to_bytes("b"));
+  };
+  f.server.send(f.server.codec->data(make_id(1), peer::to_bytes("c")));
+  REQUIRE(run_until(f.io, [&] { return f.server.data_for(1).size() == 3; }));
+  CHECK(f.server.data_for(1) == peer::to_bytes("abc"));
+  CHECK(f.server.count(peer::type_data) == 1);
+}
+
+TEST(server_ping_gets_a_pong) {
+  Fixture f;
+  f.establish();
+  f.server.send(f.server.codec->ping(make_id(31)));
+  REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_ping) == 1; }));
+  CHECK(f.server.codec->frames[0].id == make_id(31));
+}
+
+CHECK_MAIN()

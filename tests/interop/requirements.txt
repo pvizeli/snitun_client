@@ -1,0 +1,6 @@
+# The interoperability tests run the reference server as a separate process.
+# It is pinned to one commit and raised deliberately.
+snitun @ git+https://github.com/NabuCasa/snitun@2b4f2bc5d58a4fd88c4e9e1e057fb0e8c2458191
+cryptography==51.0.1
+pytest==9.2.0
+pytest-timeout==2.4.0

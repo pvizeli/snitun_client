@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MPL-2.0
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <system_error>
+
+#include <asio/any_io_executor.hpp>
+#include <asio/ip/address.hpp>
+
+#include "snitun/access_list.hpp"
+#include "snitun/error.hpp"
+#include "snitun/types.hpp"
+
+namespace snitun {
+
+struct Options {
+  std::string host;
+  std::uint16_t port = 443;
+  /// Resolve, connect and handshake together.
+  std::chrono::milliseconds connect_timeout{30'000};
+  /// How long `Channel::close()` may take to send what is queued.
+  std::chrono::milliseconds drain_timeout{30'000};
+  std::size_t max_channels = 1024;
+  Budgets budgets;
+};
+
+class Client;
+namespace detail {
+struct ClientImpl;
+struct Attempt;
+}  // namespace detail
+
+/// Handle of one channel. Copyable; may outlive the channel and the client.
+/// Every call on a channel that is gone does nothing. Calls are made on the
+/// client's executor.
+class Channel {
+ public:
+  Channel() noexcept = default;
+
+  /// The caller's address as the server declared it. Unspecified if the
+  /// channel is gone.
+  asio::ip::address remote_address() const;
+  /// Queues `data` (one copy; `data` is not kept). False: the channel is gone
+  /// or closing.
+  bool write(std::span<const std::byte> data);
+  /// Tells the server to stop (`false`) or go on (`true`) sending. Data already
+  /// on its way still arrives and must be taken.
+  void want_data(bool wanted);
+  /// Sends what is queued, bounded by `Options::drain_timeout`, then closes.
+  void close();
+  /// Discards what is queued and closes.
+  void abort();
+
+ private:
+  friend struct detail::Attempt;
+  std::shared_ptr<detail::ClientImpl> impl_;
+  std::uint64_t attempt_ = 0;
+  ChannelId id_{};
+};
+
+/// Receives the events of one channel. The client shares ownership until
+/// `on_close` has returned. Callbacks run on the client's executor and may call
+/// into the channel and the client, including `Client::stop()` and destroying
+/// the client.
+class ChannelHandler {
+ public:
+  virtual ~ChannelHandler() = default;
+  /// `data` is valid during the call.
+  virtual void on_data(std::span<const std::byte> data) = 0;
+  /// The producer should stop writing (`false`) or may go on (`true`).
+  virtual void on_writable(bool writable) = 0;
+  /// Last call. An empty code: the server closed the channel, or a local
+  /// `close()`/`abort()` completed.
+  virtual void on_close(std::error_code ec) = 0;
+};
+
+/// A SniTun client for one tunnel on a standalone-Asio executor.
+///
+/// All calls and callbacks happen on the executor given at construction, which
+/// must not run handlers concurrently (one thread, or a strand). One
+/// `connect()` is one attempt; there is no automatic reconnect. After the
+/// attempt or the connection ended, `connect()` may be called again.
+class Client {
+ public:
+  /// Returns the handler for a new channel, or null to refuse it.
+  using Accept = std::function<std::shared_ptr<ChannelHandler>(Channel)>;
+
+  Client(asio::any_io_executor executor, Options options);
+  /// Ends everything without further callbacks.
+  ~Client();
+  Client(const Client&) = delete;
+  Client& operator=(const Client&) = delete;
+
+  void on_channel(Accept accept);
+  /// Called once when an established connection ends.
+  void on_disconnect(std::function<void(std::error_code)> callback);
+  /// Starts one attempt. `done` is called once, never from inside `connect()`:
+  /// with an empty code when the tunnel is up, otherwise with the reason.
+  void connect(Credentials credentials, std::function<void(std::error_code)> done);
+  /// Ends the attempt or the connection with `errc::stopped`.
+  void stop();
+  /// Applies to channels opened from now on. Empty: every caller is admitted.
+  void set_access_list(std::optional<AccessList> list);
+  bool connected() const noexcept;
+  Stats stats() const noexcept;
+
+ private:
+  std::shared_ptr<detail::ClientImpl> impl_;
+};
+
+}  // namespace snitun

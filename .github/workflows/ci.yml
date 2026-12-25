@@ -1,0 +1,188 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every job is listed by name and every test by name in tests/unit/CMakeLists.txt,
+# so a test or fuzzer that stops building fails the run instead of dropping out.
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install clang-format==19.1.7
+      - run: git ls-files '*.cpp' '*.hpp' | xargs clang-format --dry-run -Werror
+
+  linux:
+    name: linux (${{ matrix.cxx }}, OpenSSL)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cxx: [g++-14, clang++-19]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev g++-14 clang-19
+      - run: >
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DSNITUN_CLIENT_WERROR=ON
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+
+  linux-aws-lc:
+    # The settings of a parent build that links AWS-LC statically, hides
+    # symbols and compiles Asio without RTTI lookups.
+    name: linux (g++-14, AWS-LC, hidden visibility)
+    runs-on: ubuntu-24.04
+    env:
+      AWS_LC_VERSION: 5.18.0
+      AWS_LC_SHA256: f42816a0882ad20bf6d510d5fbafc5976840aa1e6127736d2907ee41b0d06f13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14
+      - name: Build AWS-LC
+        run: |
+          curl -fsSL -o aws-lc.tar.gz "https://github.com/aws/aws-lc/archive/refs/tags/v${AWS_LC_VERSION}.tar.gz"
+          echo "${AWS_LC_SHA256}  aws-lc.tar.gz" | sha256sum -c -
+          mkdir aws-lc && tar -xzf aws-lc.tar.gz -C aws-lc --strip-components=1
+          cmake -S aws-lc -B aws-lc/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            -DBUILD_TESTING=OFF -DBUILD_TOOL=OFF -DBUILD_LIBSSL=OFF -DDISABLE_GO=ON -DDISABLE_PERL=ON \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$PWD/aws-lc/install"
+          cmake --build aws-lc/build
+          cmake --install aws-lc/build
+      - run: >
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14
+          -DSNITUN_CLIENT_WERROR=ON
+          -DOPENSSL_ROOT_DIR="$PWD/aws-lc/install" -DOPENSSL_USE_STATIC_LIBS=ON
+          -DCMAKE_CXX_VISIBILITY_PRESET=hidden -DCMAKE_VISIBILITY_INLINES_HIDDEN=ON
+          "-DCMAKE_CXX_FLAGS=-DASIO_NO_TYPEID -DASIO_DISABLE_VISIBILITY"
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+
+  containers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: manylinux_2_28
+            image: quay.io/pypa/manylinux_2_28_x86_64:2026.12.19-1@sha256:70ef1f19865cfe172f19bc340a8937d119f29a00822803ae3f1880a6e5ae4de7
+          - name: musllinux_1_2
+            image: quay.io/pypa/musllinux_1_2_x86_64:2026.12.19-1@sha256:a62adf52e11a6fe6ae5e89dab77a417eab03c015f2cc78367b88ae5757f26ec9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" /src/.github/scripts/build-in-container.sh
+
+  macos:
+    name: macos (Apple Clang, target 11.0)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DSNITUN_CLIENT_WERROR=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build --output-on-failure
+
+  windows:
+    name: windows (MSVC 2022)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DSNITUN_CLIENT_WERROR=ON
+      - run: cmake --build build --config Release --parallel 4
+      - run: ctest --test-dir build -C Release --output-on-failure
+
+  consumer:
+    name: install and consumers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev g++-14
+      - name: Install
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 \
+            -DSNITUN_CLIENT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+          cmake --build build
+          cmake --install build
+          echo "ASIO_INCLUDE=$PWD/build/_deps/snitun_client_asio-src/asio/include" >> "$GITHUB_ENV"
+      - name: find_package consumer
+        run: |
+          cmake -S tests/consumer -B build-package -G Ninja -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCONSUMER_MODE=package -DCMAKE_PREFIX_PATH="$PWD/prefix" \
+            -DSNITUN_CLIENT_ASIO_INCLUDE_DIR="$ASIO_INCLUDE"
+          cmake --build build-package
+          ctest --test-dir build-package --output-on-failure
+      - name: add_subdirectory consumer
+        run: |
+          cmake -S tests/consumer -B build-subdirectory -G Ninja -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCONSUMER_MODE=subdirectory -DCONSUMER_ASIO_INCLUDE_DIR="$ASIO_INCLUDE"
+          cmake --build build-subdirectory
+          ctest --test-dir build-subdirectory --output-on-failure
+      - name: Session without Asio and libcrypto
+        run: |
+          cmake -B build-session -G Ninja -DCMAKE_CXX_COMPILER=g++-14 \
+            -DSNITUN_CLIENT_BUILD_CLIENT=OFF -DSNITUN_CLIENT_WERROR=ON
+          cmake --build build-session
+
+  sanitizers:
+    name: sanitizers, clang-tidy and fuzz smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev clang-19 libclang-rt-19-dev
+      - name: Unit tests under ASan and UBSan
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DSNITUN_CLIENT_WERROR=ON -DSNITUN_CLIENT_SANITIZE=address,undefined \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: clang-tidy
+        run: |
+          pip install clang-tidy==19.1.0.1
+          clang-tidy -p build --quiet src/session/session.cpp src/session/types.cpp \
+            src/client/client.cpp src/client/evp_crypto.cpp
+      - name: Fuzz the session for 60 s
+        run: |
+          cmake -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++-19 \
+            -DSNITUN_CLIENT_WERROR=ON -DSNITUN_CLIENT_FUZZ=ON -DSNITUN_CLIENT_BUILD_CLIENT=OFF \
+            -DSNITUN_CLIENT_SANITIZE=fuzzer-no-link,address,undefined
+          cmake --build build-fuzz
+          mkdir corpus
+          build-fuzz/fuzz/fuzz_session -max_total_time=60 -max_len=4096 corpus
+
+  interop:
+    name: interop with the reference server
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libssl-dev g++-14
+      - run: pip install -r tests/interop/requirements.txt
+      - run: >
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=g++-14
+          -DSNITUN_CLIENT_WERROR=ON
+      - run: cmake --build build
+      - run: python -m pytest tests/interop -v
+        env:
+          SNITUN_FORWARD: ${{ github.workspace }}/build/tools/snitun_forward

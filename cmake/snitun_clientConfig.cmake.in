@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MPL-2.0
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+set(_snitun_client_has_client @SNITUN_CLIENT_BUILD_CLIENT@)
+if(_snitun_client_has_client)
+  find_dependency(OpenSSL COMPONENTS Crypto)
+  find_dependency(Threads)
+
+  # Standalone Asio has no official CMake package. A package that provides
+  # asio::asio is used if present; otherwise the headers are searched, with
+  # SNITUN_CLIENT_ASIO_INCLUDE_DIR as a hint.
+  if(NOT TARGET snitun_client::asio)
+    add_library(snitun_client::asio INTERFACE IMPORTED)
+    find_package(asio CONFIG QUIET)
+    if(TARGET asio::asio)
+      target_link_libraries(snitun_client::asio INTERFACE asio::asio)
+    else()
+      find_path(SNITUN_CLIENT_ASIO_INCLUDE_DIR asio.hpp)
+      if(NOT SNITUN_CLIENT_ASIO_INCLUDE_DIR)
+        set(snitun_client_FOUND FALSE)
+        set(snitun_client_NOT_FOUND_MESSAGE
+          "standalone Asio not found; set SNITUN_CLIENT_ASIO_INCLUDE_DIR to the directory that holds asio.hpp")
+        return()
+      endif()
+      target_include_directories(snitun_client::asio SYSTEM INTERFACE "${SNITUN_CLIENT_ASIO_INCLUDE_DIR}")
+      target_compile_definitions(snitun_client::asio INTERFACE ASIO_STANDALONE)
+      target_link_libraries(snitun_client::asio INTERFACE Threads::Threads)
+      if(WIN32)
+        target_link_libraries(snitun_client::asio INTERFACE ws2_32 mswsock)
+      endif()
+    endif()
+  endif()
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/snitun_clientTargets.cmake")
+check_required_components(snitun_client)

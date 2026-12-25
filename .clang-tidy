@@ -1,0 +1,15 @@
+# Checks that have found real mistakes in code of this kind; no style checks.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  -bugprone-implicit-widening-of-multiplication-result,
+  cert-err34-c,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  misc-unused-parameters,
+  performance-*,
+  -performance-enum-size
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(include/snitun|src)/'
