@@ -10,6 +10,8 @@ set(SNITUN_CLIENT_UNIT_TESTS
 foreach(name IN LISTS SNITUN_CLIENT_UNIT_TESTS)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE snitun_client::client)
+  # Some tests reach parts that are not public, by "session/..." or "client/...".
+  target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
   snitun_client_target_defaults(${name})
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES TIMEOUT 300)

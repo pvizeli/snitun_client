@@ -10,10 +10,10 @@
 #include <asio/ip/tcp.hpp>
 #include <asio/post.hpp>
 #include <asio/steady_timer.hpp>
-#include <asio/write.hpp>
 
 #include "snitun/evp_crypto.hpp"
 #include "snitun/session.hpp"
+#include "write_batch.hpp"
 
 namespace snitun {
 namespace detail {
@@ -22,17 +22,6 @@ namespace {
 
 constexpr std::size_t read_buffer_size = 256 * 1024;
 constexpr std::size_t max_write_buffers = 64;
-
-// A view of the buffers of one batch. asio copies the sequence object into the
-// write operation; copying this copies two pointers and allocates nothing.
-struct BufferRange {
-  using value_type = asio::const_buffer;
-  using const_iterator = const asio::const_buffer*;
-  const_iterator first = nullptr;
-  const_iterator last = nullptr;
-  const_iterator begin() const noexcept { return first; }
-  const_iterator end() const noexcept { return last; }
-};
 
 }  // namespace
 
@@ -139,20 +128,20 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
     std::size_t count = 0;
     for (const ConstBuffer& buffer : batch) write_buffers[count++] = asio::const_buffer(buffer.data, buffer.size);
     writing = true;
-    asio::async_write(socket, BufferRange{write_buffers.data(), write_buffers.data() + count},
-                      [self = shared_from_this()](std::error_code ec, std::size_t) {
-                        self->writing = false;
-                        if (self->finished) return;
-                        {
-                          Call call(*self);
-                          if (ec) {
-                            self->session->transport_closed();
-                          } else {
-                            self->session->batch_written(Clock::now());
-                          }
-                        }
-                        self->pump();
-                      });
+    write_batch(socket, write_buffers.data(), write_buffers.data() + count,
+                [self = shared_from_this()](std::error_code ec) {
+                  self->writing = false;
+                  if (self->finished) return;
+                  {
+                    Call call(*self);
+                    if (ec) {
+                      self->session->transport_closed();
+                    } else {
+                      self->session->batch_written(Clock::now());
+                    }
+                  }
+                  self->pump();
+                });
   }
 
   void arm() {

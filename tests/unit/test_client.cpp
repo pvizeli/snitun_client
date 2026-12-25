@@ -14,6 +14,7 @@
 #include <asio/use_awaitable.hpp>
 #include <asio/write.hpp>
 
+#include "client/write_batch.hpp"
 #include "harness.hpp"
 #include "snitun/client.hpp"
 
@@ -831,6 +832,94 @@ TEST(exception_from_a_callback_terminates) {
     f.disconnect_hook = [] { throw std::runtime_error("user"); };
     f.client->stop();
   }));
+}
+
+// --- writing a batch -----------------------------------------------------------
+
+namespace {
+
+// Takes at most `limit` bytes per call and records what each call was offered.
+struct FakeStream {
+  struct Offer {
+    std::size_t buffers = 0;
+    std::size_t bytes = 0;
+  };
+
+  FakeStream(asio::io_context& context, std::size_t most, std::size_t failing = 0)
+      : io(context), limit(most), fail_at(failing) {}
+
+  template <typename Buffers, typename Handler>
+  void async_write_some(const Buffers& buffers, Handler handler) {
+    Offer offer;
+    std::size_t taken = 0;
+    for (const asio::const_buffer& buffer : buffers) {
+      ++offer.buffers;
+      offer.bytes += buffer.size();
+      const std::size_t part = std::min(buffer.size(), limit - taken);
+      const auto* p = static_cast<const std::byte*>(buffer.data());
+      written.insert(written.end(), p, p + part);
+      taken += part;
+    }
+    offers.push_back(offer);
+    const std::error_code ec =
+        offers.size() == fail_at ? std::make_error_code(std::errc::broken_pipe) : std::error_code{};
+    asio::post(io, [handler = std::move(handler), ec, taken]() mutable { handler(ec, ec ? 0 : taken); });
+  }
+
+  asio::io_context& io;
+  std::size_t limit;
+  std::size_t fail_at;  // the call that fails, counted from 1; 0 for none
+  Bytes written;
+  std::vector<Offer> offers;
+};
+
+}  // namespace
+
+TEST(batch_is_offered_to_the_socket_whole) {
+  // A batch as the session makes them: 64 buffers, more than 64 KiB.
+  std::vector<Bytes> pieces;
+  Bytes all;
+  for (unsigned i = 0; i < 64; ++i) {
+    pieces.push_back(peer::pattern(i % 2 == 0 ? 32 : 5000, static_cast<std::uint8_t>(i)));
+    peer::append(all, pieces.back());
+  }
+  for (const std::size_t limit : {std::size_t{1} << 30, std::size_t{100'000}, std::size_t{4999}, std::size_t{1}}) {
+    std::vector<asio::const_buffer> buffers;
+    for (const Bytes& piece : pieces) buffers.emplace_back(piece.data(), piece.size());
+    asio::io_context io;
+    FakeStream stream(io, limit);
+    int calls = 0;
+    std::error_code result;
+    snitun::detail::write_batch(stream, buffers.data(), buffers.data() + buffers.size(), [&](std::error_code ec) {
+      ++calls;
+      result = ec;
+    });
+    io.run();
+    CHECK(calls == 1);
+    CHECK(!result);
+    CHECK(stream.written == all);
+    // One call takes what the socket takes: nothing holds part of the batch back.
+    CHECK(stream.offers[0].buffers == 64);
+    CHECK(stream.offers[0].bytes == all.size());
+    CHECK(stream.offers.size() == (all.size() + limit - 1) / limit);
+  }
+}
+
+TEST(batch_write_reports_an_error_once) {
+  const Bytes piece = peer::pattern(1000);
+  std::vector<asio::const_buffer> buffers(4, asio::const_buffer(piece.data(), piece.size()));
+  asio::io_context io;
+  FakeStream stream(io, 1500, 2);
+  int calls = 0;
+  std::error_code result;
+  snitun::detail::write_batch(stream, buffers.data(), buffers.data() + buffers.size(), [&](std::error_code ec) {
+    ++calls;
+    result = ec;
+  });
+  io.run();
+  CHECK(calls == 1);
+  CHECK(result == std::errc::broken_pipe);
+  CHECK(stream.offers.size() == 2);
 }
 
 CHECK_MAIN()
