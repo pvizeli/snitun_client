@@ -165,7 +165,7 @@ class Session {
     std::uint32_t charge;  // payload plus the overhead of a block this frame finishes
     Block* block;
   };
-  enum Pool : std::size_t { pool_large, pool_small, pool_carrier, pool_count };
+  enum Pool : std::size_t { pool_large, pool_medium, pool_small, pool_carrier, pool_count };
   struct Ended {
     ChannelId id;
     std::error_code ec;

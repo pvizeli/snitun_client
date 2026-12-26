@@ -23,9 +23,10 @@ on EOF or I/O error:  session.transport_closed();
 
 - `feed` decrypts headers in place, so the buffer must be writable. Payload reaches
   `on_data` as a view of that buffer, without a copy.
-- `next_batch` returns up to 64 buffers and about 256 KiB for one gather write
-  (`ConstBuffer` has the layout of `struct iovec`). One batch is outstanding at a time
-  and must be written whole. The buffers stay valid until `batch_written`.
+- `next_batch` returns up to 64 buffers (`Session::max_batch_buffers`) and about
+  256 KiB for one gather write. Copy each `ConstBuffer` into the buffer type of your
+  transport (`iovec`, `WSABUF`). One batch is outstanding at a time and must be written
+  whole. The buffers stay valid until `batch_written`.
 - `next_deadline` changes with almost every call. Re-arm the timer after each one.
 - The session ends once, with `on_end(code)`. After that every call does nothing.
 
@@ -35,13 +36,15 @@ Callbacks run inside the call that caused them.
 
 | Allowed inside a callback | Not allowed |
 |---|---|
-| `write`, `want_data`, `close`, `abort`, `stop`, `set_access_list`, the const functions | `feed`, `next_batch`, `batch_written`, `on_time`, `transport_closed`, destroying the session |
+| `write`, `write_owned`, `want_data`, `close`, `abort`, `stop`, `set_access_list`, the const functions | `feed`, `next_batch`, `batch_written`, `on_time`, `transport_closed`, destroying the session |
 
 `on_close` is the last call for a channel and comes exactly once for every channel that
 `on_channel` accepted, also when the session ends. `on_end` comes after every `on_close`.
 
 A `ChannelId` is a slot index and a generation. A call with the ID of a channel that is
-gone does nothing, so an ID may be kept and used late without harm.
+gone does nothing, so an ID may be kept and used late without harm. `index` is always
+below `max_channels`, so a driver can keep its own per-channel state in an array of
+that size.
 
 ## Closing a channel
 
@@ -74,6 +77,11 @@ below `channel_output_low` it calls `on_writable(id, true)`. A producer that kee
 writing loses the channel at `channel_output_limit` (`errc::channel_output_limit`). Above
 `output_high` over all channels every producer is told to stop.
 
+These values count payload, plus what owned buffers cost. They do not count the unused
+rest of the block a copied write went into: a channel can hold one partly filled block
+of up to 64 KiB beyond its budget. A write takes the smallest block that holds it
+(4, 16 or 64 KiB) and the next write fills the rest.
+
 A server that sends `Pause` for a channel stops that channel's queue at once; the other
 channels go on in turn.
 
@@ -105,19 +113,23 @@ upload whose consumer cannot keep up, and it should not end one that merely stal
 moment. A limit that is set in `Budgets` (not 0) applies on every version.
 
 The two defaults are equal, so that one channel alone can use the whole budget and
-several share it. The consumer holds what the session counts: when a channel is closed
+several share it. If you set only `channel_input_limit`, the total is the larger of the
+version's default and that value, so that a raised channel limit can be reached. The
+consumer holds what the session counts: when a channel is closed
 for one of these limits, the consumer has to drop its backlog, or the limits bound
 nothing.
 
 The defaults are in `snitun::Budgets` (`include/snitun/types.hpp`). What a session holds
-besides the queues is bounded too: at most `max_channels` channels, 1024 pending
-refusals, one ping, 16 pending pongs, and 4 MiB of free blocks per
-size (the session keeps blocks it has used, so that the data path does not allocate).
+besides the queues is bounded too: at most `max_channels` channels, 8192 pending
+refusals, one ping, 16 pending pongs, and the free blocks. The session keeps blocks it
+has used, so that the data path does not allocate: up to 1024 of 4 KiB, 1024 of 16 KiB
+and 64 of 64 KiB, 24 MiB at most. It holds that much only after as many writes were
+queued at once.
 
 ### Running out of memory
 
 The constructor takes everything whose size follows from `max_channels` (about 200 KiB
-for 1024 channels) and can throw `std::bad_alloc`. After that, opening, refusing and
+for 1024 channels) and the room for pending refusals (384 KiB), and can throw `std::bad_alloc`. After that, opening, refusing and
 closing channels allocates nothing, and the only memory the session asks for is blocks
 for `write` and `write_owned`. If there is none, the write is not queued, not even in
 part: it returns false and the channel is closed with `std::errc::not_enough_memory`.
@@ -135,8 +147,8 @@ unspecified (`0.0.0.0` or `::`), when the access list does not permit it, or whe
 `max_channels` are open.
 
 Refusals never end the connection, because anyone who can reach the server can cause
-them. The session remembers 1024 refusals that are not yet written and sends all of them
-with the next batch. If more arrive before that, the oldest is forgotten and counted in
+them. The session remembers 8192 refusals that are not yet written, as many as one read
+of 256 KiB can cause, and sends all of them with the next batch. If more arrive before that, the oldest is forgotten and counted in
 `Stats::refusals_dropped`; the server then keeps that caller until its own timeout.
 
 ## Crypto

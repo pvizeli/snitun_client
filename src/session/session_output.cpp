@@ -11,7 +11,7 @@
 namespace snitun {
 
 namespace {
-constexpr std::array<std::size_t, 3> capacities{large_block, small_block, 0};  // by Session::Pool
+constexpr std::array<std::size_t, 4> capacities{large_block, medium_block, small_block, 0};  // by Session::Pool
 }
 
 Session::Channel* Session::accept_write(ChannelId id, std::size_t size) {
@@ -63,7 +63,7 @@ bool Session::write(ChannelId id, std::span<const std::byte> data) {
   Block* fresh = nullptr;
   Block** link = &fresh;
   for (std::size_t rest = data.size() - std::min(data.size(), room); rest != 0;) {
-    Block* block = take_block(rest > small_block ? pool_large : pool_small);
+    Block* block = take_block(rest > medium_block ? pool_large : rest > small_block ? pool_medium : pool_small);
     if (block == nullptr) {
       while (fresh != nullptr) recycle(std::exchange(fresh, fresh->next));
       begin_close(id.index, std::make_error_code(std::errc::not_enough_memory));
@@ -143,9 +143,12 @@ Session::Block* Session::take_block(Pool pool) noexcept {
 /// Gives an owned buffer back to its owner and keeps the block for reuse.
 void Session::recycle(Block* block) noexcept {
   if (block->release != nullptr) std::exchange(block->release, nullptr)(block->owner);
-  static constexpr std::array<std::size_t, pool_count> most{max_free_bytes / large_block, max_free_bytes / small_block,
+  static constexpr std::array<std::size_t, pool_count> most{max_free_large, max_free_medium, max_free_small,
                                                             max_free_carriers};
-  const Pool pool = block->capacity == large_block ? pool_large : block->capacity == 0 ? pool_carrier : pool_small;
+  const Pool pool = block->capacity == large_block    ? pool_large
+                    : block->capacity == medium_block ? pool_medium
+                    : block->capacity == 0            ? pool_carrier
+                                                      : pool_small;
   if (free_count_[pool] == most[pool]) {
     ::operator delete(block);
     return;

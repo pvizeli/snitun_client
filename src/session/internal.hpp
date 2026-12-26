@@ -27,13 +27,21 @@ inline constexpr std::uint8_t type_resume = 0x32;
 inline constexpr std::size_t max_channels_limit = 1024 * 1024;
 inline constexpr std::size_t max_token_size = 2048;
 inline constexpr std::uint32_t max_inbound_payload = 4 * 1024 * 1024;
+// Blocks that `write` copies into come in three sizes. A write takes the
+// smallest that holds it: 16 KiB is the size of a TLS record, which is what a
+// channel mostly carries, and a block of 64 KiB for each of them would hold
+// four times the memory.
 inline constexpr std::size_t large_block = 64 * 1024;
+inline constexpr std::size_t medium_block = 16 * 1024;
 inline constexpr std::size_t small_block = 4 * 1024;
-// Free blocks kept per size, as bytes: 1024 small blocks, 64 large ones. A
-// block beyond that goes back to the allocator, which is slow when it happens
-// for every write: with fewer, many channels writing at once made each write
-// cost a trip to the kernel.
-inline constexpr std::size_t max_free_bytes = 4 * 1024 * 1024;
+// Free blocks kept per size. A block beyond that goes back to the allocator,
+// which is slow when it happens for every write: the heap grows and shrinks
+// through the kernel each time. 1024 small and medium blocks cover one write
+// in flight on each of 1024 channels; a kept block is memory the tunnel has
+// used before, at most 4 + 16 + 4 MiB.
+inline constexpr std::size_t max_free_small = 1024;
+inline constexpr std::size_t max_free_medium = 1024;
+inline constexpr std::size_t max_free_large = 64;
 inline constexpr std::size_t max_free_carriers = 1024;
 inline constexpr std::size_t max_frame = 64 * 1024;
 inline constexpr std::size_t max_batch_bytes = 256 * 1024;

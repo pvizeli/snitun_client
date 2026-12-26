@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The data path must not allocate: every allocation in this program is counted
 // and the count must not move while payload flows in both directions.
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <new>
@@ -85,7 +86,9 @@ void echo_without_allocation(unsigned channels, std::size_t frame_size, bool own
     session.feed(opens, now);
 
     // One read's worth of frames per round, built before counting starts.
-    const int rounds = 40;
+    // Fewer rounds for large loads, to keep the test's own memory small.
+    const std::size_t round_bytes = static_cast<std::size_t>(channels) * frame_size;
+    const int rounds = static_cast<int>(std::clamp<std::size_t>(64u * 1024 * 1024 / round_bytes, 6, 40));
     std::vector<Bytes> reads;
     for (int round = 0; round < rounds; ++round) {
       Bytes read;
@@ -104,9 +107,10 @@ void echo_without_allocation(unsigned channels, std::size_t frame_size, bool own
       }
     };
 
-    run(0, 10);  // warm-up: block pool, rings, vectors reach their size
+    const int warm_up = rounds / 4;  // block pool, rings, vectors reach their size
+    run(0, warm_up);
     const std::size_t before = allocations.load();
-    run(10, rounds);
+    run(warm_up, rounds);
     const std::size_t after = allocations.load();
     CHECK(after == before);
     CHECK(echo.received == static_cast<std::size_t>(rounds) * channels * frame_size);
@@ -122,11 +126,12 @@ TEST(data_path_does_not_allocate) {
 }
 
 // Every channel has a block queued at the same time. The session keeps up to
-// 4 MiB of free blocks per size: 1024 small ones, 64 large ones.
+// 1024 free blocks of 4 KiB and of 16 KiB, and 64 of 64 KiB.
 TEST(data_path_does_not_allocate_with_many_channels) {
   echo_without_allocation(1000, 200, false);
   echo_without_allocation(1000, 200, true);
-  echo_without_allocation(60, 8192, false);
+  echo_without_allocation(1000, 16384, false);  // the size of a TLS record
+  echo_without_allocation(60, 65536, false);
 }
 
 // Opening, refusing and closing channels uses what the constructor reserved.
