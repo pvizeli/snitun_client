@@ -2,6 +2,7 @@
 // Construction, the handshake's start, the end of the session, and time.
 #include "internal.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <utility>
@@ -38,7 +39,11 @@ Session::Session(const SessionConfig& config, Credentials credentials, const Cry
   // The limits that were left at 0 take the default of the protocol version.
   const std::size_t input_default = version() == 0 ? Budgets::default_input_limit_v0 : Budgets::default_input_limit;
   if (config_.budgets.channel_input_limit == 0) config_.budgets.channel_input_limit = input_default;
-  if (config_.budgets.input_limit == 0) config_.budgets.input_limit = input_default;
+  // The total is never below what one channel may hold, or raising only the
+  // channel's limit would change nothing.
+  if (config_.budgets.input_limit == 0) {
+    config_.budgets.input_limit = std::max(input_default, config_.budgets.channel_input_limit);
+  }
 
   headers_.resize(max_batch_headers * header_size);
   buffers_.reserve(Session::max_batch_buffers);
@@ -131,7 +136,7 @@ void Session::settle() {
   // was closed or aborted, a drain time passed), so the block is lifted here,
   // not in each of them. Otherwise producers would wait for a batch that is
   // not due.
-  if (!ended_ && output_blocked_ && output_held_ < config_.budgets.output_low) {
+  if (!ended_ && output_blocked_ && output_held_ <= config_.budgets.output_low) {
     output_blocked_ = false;
     sync_all_writable();
   }

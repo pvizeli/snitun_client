@@ -15,6 +15,8 @@ bool Session::decrypt(std::byte* data, std::size_t size) {
 
 void Session::feed(std::span<std::byte> data, TimePoint now) {
   assert(depth_ == 0);  // not from a callback
+  // Before start() there are no ciphers, and nothing can have been received.
+  if (handshake_ == Handshake::idle) return;
   Scope scope(*this);
   std::byte* p = data.data();
   std::byte* const end = p + data.size();
@@ -201,15 +203,17 @@ void Session::open_channel(const WireId& wire, const Address& remote) {
   const ChannelId id = handle(index);
   const bool accepted = events_.on_channel(id, remote);
   Channel& channel = channels_[index];
-  if (channel.generation != id.generation || channel.state == Channel::State::free) return;  // session ended
+  // The callback cannot have freed the slot: a channel it closed waits for its
+  // Close frame, and a session it stopped is taken apart when this call
+  // returns. After stop() only the last call is left to report.
   if (accepted) {
     channel.notify = true;
     ++stats_.channels_opened;
-    sync_writable(index);  // what a write inside on_channel could not report
+    if (!ended_) sync_writable(index);  // what a write inside on_channel could not report
     return;
   }
   ++stats_.channels_refused;
-  if (channel.state != Channel::State::closing) begin_close(index, {});
+  if (!ended_ && channel.state != Channel::State::closing) begin_close(index, {});
 }
 
 void Session::deliver(std::span<const std::byte> data) {

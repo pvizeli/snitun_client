@@ -39,7 +39,9 @@ inline constexpr std::size_t max_frame = 64 * 1024;
 inline constexpr std::size_t max_batch_bytes = 256 * 1024;
 inline constexpr std::size_t max_batch_control = 64;
 inline constexpr std::size_t max_pongs = 16;
-inline constexpr std::size_t max_refusals = 1024;
+// As many as one read of 256 KiB can hold `New` frames. The ring and the
+// headers for it are taken at construction: 384 KiB.
+inline constexpr std::size_t max_refusals = 8192;
 // One ping, the pongs, every refusal, the control frames and a header per
 // data frame.
 inline constexpr std::size_t max_batch_headers =

@@ -450,6 +450,85 @@ TEST(access_list_with_an_impossible_prefix_admits_nobody) {
   CHECK(h.channels.empty());  // still the empty allow list
 }
 
+TEST(nothing_is_reported_for_a_channel_after_stop_inside_on_channel) {
+  for (const bool accept : {true, false}) {
+    Harness h(1, small_budgets());
+    h.handshake();
+    h.channel_hook = [&](snitun::ChannelId id) {
+      CHECK(h.session->write(id, peer::pattern(9000)));  // above the high-water mark
+      h.session->stop();
+      return accept;
+    };
+    h.feed(h.server.open4(make_id(1)));
+    CHECK(h.end == errc::stopped);
+    CHECK(
+        std::none_of(h.log.begin(), h.log.end(), [](const std::string& line) { return line.starts_with("writable"); }));
+    // An accepted channel still gets its last call.
+    CHECK(h.closed.size() == (accept ? 1u : 0u));
+  }
+}
+
+TEST(feed_before_start_is_ignored) {
+  static int updates;
+  updates = 0;
+  snitun::Crypto crypto = snitun::evp_crypto();
+  crypto.cipher_update = [](void*, void* cipher, std::byte* data, std::size_t size) noexcept {
+    ++updates;
+    CHECK(cipher != nullptr);
+    return cipher != nullptr && snitun::evp_crypto().cipher_update(nullptr, cipher, data, size);
+  };
+  {
+    Harness h(1);
+    snitun::Session session({}, harness::credentials(1), crypto, h);
+    Bytes early = peer::pattern(100);
+    session.feed(early, h.now);
+    CHECK(updates == 0);
+    CHECK(h.log.empty());
+    CHECK(!session.ended());
+    // The session is as new: the handshake works.
+    REQUIRE(!session.start(h.now + 30s));
+    CHECK(session.wants_write());
+  }
+  {  // a configuration that start() refused
+    snitun::SessionConfig config;
+    config.max_channels = 0;
+    Harness h(1);
+    snitun::Session session(config, harness::credentials(1), crypto, h);
+    CHECK(session.start(h.now + 30s) == std::errc::invalid_argument);
+    Bytes early = peer::pattern(100);
+    session.feed(early, h.now);
+    CHECK(updates == 0);
+    CHECK(h.log.empty());
+  }
+}
+
+TEST(a_whole_read_of_blocked_callers_loses_no_refusal) {
+  Harness h(1);
+  h.handshake();
+  snitun::AccessList list;
+  list.action = snitun::AccessList::Action::block;
+  snitun::Network network;
+  network.address.bytes = {10, 0, 0, 0};
+  network.prefix_length = 8;
+  list.networks.push_back(network);
+  h.session->set_access_list(list);
+  // As many New frames as fit a read of 256 KiB.
+  Bytes burst;
+  unsigned count = 0;
+  for (;; ++count) {
+    const Bytes frame = h.server.open4(make_id(1000 + count), 10, 0, 0, 1);
+    if (burst.size() + frame.size() > 256 * 1024) break;
+    peer::append(burst, frame);
+  }
+  CHECK(count > 5000);
+  h.feed(burst);
+  CHECK(!h.end);
+  CHECK(h.session->stats().channels_refused == count);
+  CHECK(h.session->stats().refusals_dropped == 0);
+  h.flush();
+  CHECK(h.frames(peer::type_close).size() == count);
+}
+
 TEST(burst_of_refused_callers_does_not_end_the_tunnel) {
   Harness h(1);
   h.handshake();
@@ -462,16 +541,16 @@ TEST(burst_of_refused_callers_does_not_end_the_tunnel) {
   list.networks.push_back(network);
   h.session->set_access_list(list);
   Bytes burst;
-  for (unsigned i = 0; i < 1025; ++i) peer::append(burst, h.server.open4(make_id(1000 + i), 10, 0, 0, 1));
+  for (unsigned i = 0; i < 8193; ++i) peer::append(burst, h.server.open4(make_id(1000 + i), 10, 0, 0, 1));
   h.feed(burst);
   CHECK(!h.end);
   CHECK(h.closed.empty());
-  CHECK(h.session->stats().channels_refused == 1025);
+  CHECK(h.session->stats().channels_refused == 8193);
   CHECK(h.session->stats().refusals_dropped == 1);
   CHECK(h.session->write(live, peer::pattern(10)));
   REQUIRE(h.step());  // one batch carries them all
   const auto closes = h.frames(peer::type_close);
-  CHECK(closes.size() == 1024);
+  CHECK(closes.size() == 8192);
   // The oldest one was dropped.
   CHECK(std::none_of(closes.begin(), closes.end(), [](const peer::Frame& f) { return f.id == make_id(1000); }));
   CHECK(h.sent_data(1).size() == 10);
@@ -1083,6 +1162,45 @@ TEST(configured_input_limit_wins_on_version_0) {
   CHECK(h.closed[Harness::key(id)] == errc::channel_input_limit);
 }
 
+TEST(raising_only_the_channel_input_limit_raises_the_total_with_it) {
+  // 128 MiB for one channel on version 1, where the default total is 64 MiB.
+  const Bytes piece(4 * 1024 * 1024);
+  snitun::SessionConfig config;
+  config.budgets.channel_input_limit = 128u * 1024 * 1024;
+  Harness h(1, config);
+  h.keep_data = false;
+  h.handshake();
+  const auto id = h.open(1);
+  h.session->want_data(id, false);
+  for (int i = 0; i < 32; ++i) h.feed(h.server.data(make_id(1), piece));
+  h.flush();
+  CHECK(h.closed.empty());
+  h.feed(h.server.data(make_id(1), peer::pattern(1)));
+  h.flush();
+  CHECK(h.closed[Harness::key(id)] == errc::channel_input_limit);
+}
+
+TEST(lowering_only_the_channel_input_limit_keeps_the_default_total) {
+  // 8 MiB per channel on version 1: ten channels at 6 MiB each fit the default
+  // total of 64 MiB, the eleventh crosses it.
+  const Bytes piece(3 * 1024 * 1024);
+  snitun::SessionConfig config;
+  config.budgets.channel_input_limit = 8u * 1024 * 1024;
+  Harness h(1, config);
+  h.keep_data = false;
+  h.handshake();
+  for (unsigned n = 1; n <= 11; ++n) {
+    const auto id = h.open(n);
+    h.session->want_data(id, false);
+    h.feed(h.server.data(make_id(n), piece));
+    h.feed(h.server.data(make_id(n), piece));
+    h.flush();
+    if (n <= 10) CHECK(h.closed.empty());
+  }
+  REQUIRE(h.closed.size() == 1);
+  CHECK(h.closed.begin()->second == errc::input_limit);
+}
+
 TEST(several_slow_consumers_below_their_own_limit_share_the_total) {
   // Version 0, four uploads into consumers that all said stop: 30 MiB each is
   // far below the limit of a channel and together below the total.
@@ -1658,6 +1776,32 @@ TEST(producers_go_on_when_the_blocking_output_is_discarded) {
     if (how == 2) h.advance(1s);         // the drain time passes
     CHECK(h.has_log("writable 3 yes"));  // without waiting for a batch
   }
+}
+
+TEST(a_total_low_mark_of_zero_lets_producers_go_on_when_all_is_written) {
+  snitun::SessionConfig config;
+  config.budgets.output_high = 1;
+  config.budgets.output_low = 0;
+  REQUIRE(!snitun::Session::validate(config));
+  Harness h(1, config);
+  h.handshake();
+  const auto id = h.open(1);
+  CHECK(h.session->write(id, peer::pattern(100)));
+  REQUIRE(h.has_log("writable 0 no"));
+  h.flush();
+  CHECK(h.has_log("writable 0 yes"));
+
+  // The same mark for one channel, which always worked.
+  snitun::SessionConfig per_channel;
+  per_channel.budgets.channel_output_high = 1;
+  per_channel.budgets.channel_output_low = 0;
+  Harness c(1, per_channel);
+  c.handshake();
+  const auto other = c.open(1);
+  CHECK(c.session->write(other, peer::pattern(100)));
+  REQUIRE(c.has_log("writable 0 no"));
+  c.flush();
+  CHECK(c.has_log("writable 0 yes"));
 }
 
 TEST(alternating_small_copies_and_owned_pieces_count_the_memory_they_hold) {
