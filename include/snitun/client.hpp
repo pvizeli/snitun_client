@@ -91,7 +91,7 @@ class ChannelHandler {
   ///
   /// With a code the channel failed, and the handler should drop what it
   /// still holds for its consumer and close the consumer. The client does not
-  /// buffer input, so its input limits (`channel_overflow`, `input_overflow`)
+  /// buffer input, so its input limits (`errc::channel_input_limit`, `errc::input_limit`)
   /// bound memory only if the handler lets go of its own backlog then.
   virtual void on_close(std::error_code ec) noexcept = 0;
 };

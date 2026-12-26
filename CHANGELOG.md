@@ -10,9 +10,15 @@ builds against the library has to know.
 - **Callbacks are `noexcept`.** Every method of `SessionEvents` and `ChannelHandler` is
   declared `noexcept`; overrides need the keyword. The `std::function` callbacks of
   `Client` follow the same rule: an exception that leaves any callback ends the program.
-- **`errc::budget_exceeded` is now `errc::input_overflow`.** It is reported when a
-  channel is closed because the handler did not take its input fast enough. A channel
-  closed for too much queued output still gets `errc::channel_overflow`.
+- **The error codes of a channel are named after what was exceeded.**
+  `errc::channel_overflow` is now `errc::channel_input_limit`, and
+  `errc::budget_exceeded` is now `errc::input_limit`: too much data arrived after the
+  handler said stop, for one channel or summed over all. Too much queued output is
+  `errc::channel_output_limit`, as before.
+- **`errc::timeout` is split** into `errc::connect_timeout` (the attempt was not through
+  the handshake in time) and `errc::drain_timeout` (a `close()` could not send what was
+  queued in its drain time).
+- **Every `errc` value has a fixed number**, listed in `snitun/error.hpp`.
 - **`set_access_list` returns `bool`** (`Session` and `Client`). A list with an invalid
   network is not installed and the call returns false.
 - **Output budgets count the memory a queue holds, not only the payload.** Each queued

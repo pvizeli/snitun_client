@@ -162,7 +162,7 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
     timer.async_wait([self = shared_from_this()](std::error_code ec) {
       if (ec || self->finished) return;
       self->armed.reset();
-      if (self->session == nullptr) return self->finish(errc::timeout);
+      if (self->session == nullptr) return self->finish(errc::connect_timeout);
       {
         Call call(*self);
         self->session->on_time(Clock::now());

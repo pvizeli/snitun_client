@@ -343,7 +343,7 @@ TEST(connect_times_out_when_the_server_stays_silent) {
   const auto started = std::chrono::steady_clock::now();
   client.connect(harness::credentials(1), [&](std::error_code ec) { result = ec; });
   REQUIRE(run_until(io, [&] { return result.has_value(); }));
-  CHECK(*result == errc::timeout);
+  CHECK(*result == errc::connect_timeout);
   CHECK(std::chrono::steady_clock::now() - started >= 150ms);
   REQUIRE(run_until(io, [&] { return !server.connections.empty() && server.last().closed; }));
 }
@@ -356,7 +356,7 @@ TEST(connect_times_out_when_the_challenge_stays_incomplete) {
   challenge.resize(16);
   f.server.send(challenge);
   REQUIRE(run_until(f.io, [&] { return f.events.connected.has_value(); }));
-  CHECK(*f.events.connected == errc::timeout);
+  CHECK(*f.events.connected == errc::connect_timeout);
   CHECK(!f.client->connected());
   CHECK(!f.events.disconnected);
 }
@@ -500,7 +500,7 @@ TEST(slow_consumer_loses_its_channel_when_the_server_keeps_sending) {
   CHECK(!slow.closed);
   f.server.send(f.server.codec->data(make_id(1), chunk));
   REQUIRE(run_until(f.io, [&] { return slow.closed.has_value(); }));
-  CHECK(*slow.closed == errc::channel_overflow);
+  CHECK(*slow.closed == errc::channel_input_limit);
   f.server.send(f.server.codec->data(make_id(2), chunk));
   REQUIRE(run_until(f.io, [&] { return f.server.data_for(2).size() == 120'000; }));
   CHECK(!fast.closed);

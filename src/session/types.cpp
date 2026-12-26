@@ -29,8 +29,8 @@ class Category final : public std::error_category {
         return "server name could not be resolved";
       case errc::connect_failed:
         return "could not connect to the server";
-      case errc::timeout:
-        return "deadline passed";
+      case errc::connect_timeout:
+        return "connect deadline passed";
       case errc::token_invalid:
         return "credentials are malformed";
       case errc::unsupported_version:
@@ -45,12 +45,14 @@ class Category final : public std::error_category {
         return "server violated the protocol";
       case errc::stopped:
         return "stopped locally";
-      case errc::channel_overflow:
+      case errc::channel_input_limit:
         return "channel received too much data after its consumer stopped";
       case errc::channel_output_limit:
         return "channel output queue limit reached";
-      case errc::input_overflow:
+      case errc::input_limit:
         return "connection received too much data after consumers stopped";
+      case errc::drain_timeout:
+        return "channel could not send its queued output in time";
       case errc::crypto_failed:
         return "crypto provider failed";
     }

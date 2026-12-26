@@ -47,7 +47,7 @@ gone does nothing, so an ID may be kept and used late without harm.
 
 - `close(id, drain, now)` takes no more writes, sends what is queued and then the
   `Close` frame. What is still queued after `drain` is discarded and `on_close` reports
-  `errc::timeout`.
+  `errc::drain_timeout`.
 - `abort(id)` discards what is queued and sends the `Close` frame.
 - In both cases `on_close` comes when the `Close` frame was written, or when the server's
   own `Close` arrives first.
@@ -90,9 +90,9 @@ The session counts the bytes a channel receives while its consumer said stop, an
 forgets the count at `want_data(id, true)`.
 
 - More than `channel_input_limit` for one channel: that channel is closed
-  (`errc::channel_overflow`).
+  (`errc::channel_input_limit`).
 - More than `input_limit` over all channels: the channel with the largest count is
-  closed (`errc::input_overflow`), then the next largest, until the sum fits. The
+  closed (`errc::input_limit`), then the next largest, until the sum fits. The
   channel whose data happened to cross the line is not singled out, and a channel whose
   consumer never said stop is not counted at all. So slow consumers cost their own
   channels, largest first, and the others keep theirs.

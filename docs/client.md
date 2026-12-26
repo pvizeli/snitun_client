@@ -53,7 +53,7 @@ destroying the client.
 | `token_invalid`, `unsupported_version` | the credentials are unusable; nothing was sent |
 | `resolve_failed`, `connect_failed` | no TCP connection |
 | `handshake_closed` | the server closed the connection before the client had sent its answer, for example because it rejected the token |
-| `timeout` | not done within `connect_timeout` |
+| `connect_timeout` | not done within `Options::connect_timeout` |
 | `stopped` | `stop()` was called |
 | `std::errc::operation_in_progress`, `std::errc::already_connected` | there is an attempt or a connection already; this call changed nothing |
 
@@ -134,9 +134,9 @@ must still take what arrives afterwards:
 The client counts what arrives for a channel after `want_data(false)` and forgets the
 count at `want_data(true)`. Two limits apply (`Options::budgets`):
 
-- `channel_input_limit`, per channel: the channel is closed with `channel_overflow`.
+- `channel_input_limit`, per channel: the channel is closed with `errc::channel_input_limit`.
 - `input_limit`, over all channels: the channel with the largest count is closed with
-  `input_overflow`, and the next largest, until the sum fits. So a few stuck consumers
+  `errc::input_limit`, and the next largest, until the sum fits. So a few stuck consumers
   cost their own channels, not those of the others, and a consumer that never says stop
   is never closed for this.
 
@@ -153,7 +153,7 @@ however many channels it has.
 
 The limits bound what your handlers have to hold; the client itself does not buffer
 input. That only works if a handler lets go of its backlog when its channel is closed:
-`on_close` with `channel_overflow` or `input_overflow` means "drop what you have queued
+`on_close` with `errc::channel_input_limit` or `errc::input_limit` means "drop what you have queued
 for the consumer and close it", not "finish delivering it". Lower the limits if the
 default is too much for your process, and expect slow consumers to lose their channel
 earlier then.

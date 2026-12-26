@@ -195,7 +195,7 @@ void Session::on_time(TimePoint now) {
   Scope scope(*this);
   if (ended_ || handshake_ == Handshake::idle) return;
   if (!established_) {
-    if (now >= handshake_deadline_) fail(errc::timeout);
+    if (now >= handshake_deadline_) fail(errc::connect_timeout);
     return;
   }
 
@@ -214,7 +214,7 @@ void Session::on_time(TimePoint now) {
       Channel& channel = channels_[index];
       if (channel.state != Channel::State::flushing) continue;
       if (now >= channel.drain_deadline) {
-        begin_close(index, errc::timeout);
+        begin_close(index, errc::drain_timeout);
       } else if (std::exchange(first, false) || channel.drain_deadline < drain_min_) {
         drain_min_ = channel.drain_deadline;
       }

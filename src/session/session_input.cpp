@@ -223,7 +223,7 @@ void Session::deliver(std::span<const std::byte> data) {
     channel->unwanted += data.size();
     input_held_ += data.size();
     if (channel->unwanted > config_.budgets.channel_input_limit) {
-      return begin_close(payload_channel_.index, errc::channel_overflow);
+      return begin_close(payload_channel_.index, errc::channel_input_limit);
     }
     if (input_held_ > config_.budgets.input_limit) {
       shed_input();
@@ -247,7 +247,7 @@ void Session::shed_input() {
       }
     }
     if (most == 0) return;
-    begin_close(largest, errc::input_overflow);
+    begin_close(largest, errc::input_limit);
   }
 }
 

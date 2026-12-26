@@ -176,7 +176,7 @@ TEST(handshake_deadline_and_transport_loss) {
     h.advance(29s);
     CHECK(!h.end);
     h.advance(1s);
-    CHECK(ended_with(h, errc::timeout));
+    CHECK(ended_with(h, errc::connect_timeout));
     CHECK(!h.session->next_deadline());
   }
   {
@@ -1042,7 +1042,7 @@ TEST(default_input_limit_follows_the_protocol_version) {
     CHECK(h.closed.empty());
     h.feed(h.server.data(make_id(1), peer::pattern(1)));
     h.flush();
-    CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
+    CHECK(h.closed[Harness::key(id)] == errc::channel_input_limit);
   }
 }
 
@@ -1056,7 +1056,7 @@ TEST(configured_input_limit_wins_on_version_0) {
   CHECK(h.closed.empty());
   h.feed(h.server.data(make_id(1), peer::pattern(1)));
   h.flush();
-  CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
+  CHECK(h.closed[Harness::key(id)] == errc::channel_input_limit);
 }
 
 TEST(several_slow_consumers_below_their_own_limit_share_the_total) {
@@ -1086,7 +1086,7 @@ TEST(several_slow_consumers_below_their_own_limit_share_the_total) {
   h.flush();
   CHECK(!h.end);
   CHECK(h.closed.size() == 1);
-  CHECK(h.closed.begin()->second == errc::input_overflow);
+  CHECK(h.closed.begin()->second == errc::input_limit);
   CHECK(h.session->stats().channels_open == 8);
 }
 
@@ -1112,7 +1112,7 @@ TEST(peer_that_keeps_sending_costs_the_slow_consumer_its_channel_only) {
     CHECK(h.frames(peer::type_pause).size() == (version == 0 ? 0U : 1U));
     CHECK(h.frames(peer::type_close).size() == 1);
     CHECK(h.closed.size() == 1);
-    CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
+    CHECK(h.closed[Harness::key(id)] == errc::channel_input_limit);
     CHECK(!h.end);
   }
 }
@@ -1150,7 +1150,7 @@ TEST(total_input_budget_closes_the_largest_holder_not_the_one_that_crosses_it) {
   h.feed(h.server.data(make_id(3), peer::pattern(1000)));
   h.flush();
   CHECK(h.closed.size() == 1);
-  CHECK(h.closed[Harness::key(ids[0])] == errc::input_overflow);
+  CHECK(h.closed[Harness::key(ids[0])] == errc::input_limit);
   CHECK(h.received[Harness::key(ids[3])].size() == 1000);
   CHECK(h.frames(peer::type_close).size() == 1);
 
@@ -1163,7 +1163,7 @@ TEST(total_input_budget_closes_the_largest_holder_not_the_one_that_crosses_it) {
   h.feed(h.server.data(make_id(1), peer::pattern(100)));
   h.flush();
   CHECK(h.closed.size() == 2);
-  CHECK(h.closed[Harness::key(ids[3])] == errc::input_overflow);
+  CHECK(h.closed[Harness::key(ids[3])] == errc::input_limit);
   CHECK(h.received[Harness::key(ids[1])].size() == 3100);
   CHECK(!h.end);
 }
@@ -1385,7 +1385,7 @@ TEST(close_of_a_paused_channel_gives_up_after_the_drain_time) {
   h.flush();
   CHECK(h.frames(peer::type_data).empty());
   CHECK(h.frames(peer::type_close).size() == 1);
-  CHECK(h.closed[Harness::key(id)] == errc::timeout);
+  CHECK(h.closed[Harness::key(id)] == errc::drain_timeout);
   CHECK(h.session->next_deadline() == h.now + 10s);
 
   // The other one is resumed in time and completes.
@@ -1913,7 +1913,7 @@ TEST(a_channel_closed_for_its_own_reason_keeps_that_reason_when_the_session_ends
   h.session->want_data(id, false);
   h.feed(h.server.data(make_id(1), peer::pattern(5001)));
   h.session->transport_closed();
-  CHECK(h.closed[Harness::key(id)] == errc::channel_overflow);
+  CHECK(h.closed[Harness::key(id)] == errc::channel_input_limit);
   CHECK(ended_with(h, errc::connection_lost));
 }
 
@@ -2025,7 +2025,29 @@ TEST(error_codes_have_a_category_and_text) {
   CHECK(std::string(ec.category().name()) == "snitun");
   CHECK(!ec.message().empty());
   CHECK(ec == errc::ping_timeout);
-  CHECK(ec != errc::timeout);
+  CHECK(ec != errc::connect_timeout);
+  // Every value has its own text, and none falls through to the default.
+  std::set<std::string> texts;
+  for (int value = 1; value <= 15; ++value) texts.insert(snitun::make_error_code(static_cast<errc>(value)).message());
+  CHECK(texts.size() == 15);
+  CHECK(!texts.contains(snitun::make_error_code(static_cast<errc>(16)).message()));
 }
+
+// The numbers are part of the API once released: a value keeps its number.
+static_assert(static_cast<int>(errc::resolve_failed) == 1);
+static_assert(static_cast<int>(errc::connect_failed) == 2);
+static_assert(static_cast<int>(errc::connect_timeout) == 3);
+static_assert(static_cast<int>(errc::token_invalid) == 4);
+static_assert(static_cast<int>(errc::unsupported_version) == 5);
+static_assert(static_cast<int>(errc::handshake_closed) == 6);
+static_assert(static_cast<int>(errc::connection_lost) == 7);
+static_assert(static_cast<int>(errc::ping_timeout) == 8);
+static_assert(static_cast<int>(errc::protocol_error) == 9);
+static_assert(static_cast<int>(errc::stopped) == 10);
+static_assert(static_cast<int>(errc::crypto_failed) == 11);
+static_assert(static_cast<int>(errc::channel_input_limit) == 12);
+static_assert(static_cast<int>(errc::input_limit) == 13);
+static_assert(static_cast<int>(errc::channel_output_limit) == 14);
+static_assert(static_cast<int>(errc::drain_timeout) == 15);
 
 CHECK_MAIN()
