@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
   }
   snitun::Credentials credentials;
   snitun::Options options;
-  if (!read_credentials(argv[1], credentials, options.budgets)) {
+  if (!read_credentials(argv[1], credentials, options.session.budgets)) {
     std::fprintf(stderr, "cannot read credentials from %s\n", argv[1]);
     return 2;
   }
@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
     if (!error) client.stop();
   });
 
-  client.on_channel([&](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
+  client.set_on_channel([&](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
     std::cout << "channel " << channel.remote_address().to_string() << std::endl;
     auto forward = std::make_shared<Forward>(io, std::move(channel));
     forward->start(target);
@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     exit_code = reason == snitun::errc::stopped ? 0 : 1;
     signals.cancel();
   };
-  client.on_disconnect(ended);
+  client.set_on_disconnect(ended);
   client.connect(std::move(credentials), [&](std::error_code result) {
     if (result) return ended(result);
     std::cout << "connected" << std::endl;

@@ -99,7 +99,14 @@ if(SNITUN_CLIENT_INSTALL)
   include(CMakePackageConfigHelpers)
   install(TARGETS ${_snitun_client_targets} EXPORT snitun_clientTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-  install(DIRECTORY include/snitun DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  # The headers of the client only with the client.
+  if(SNITUN_CLIENT_BUILD_CLIENT)
+    install(DIRECTORY include/snitun DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  else()
+    install(DIRECTORY include/snitun DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+      PATTERN "client.hpp" EXCLUDE
+      PATTERN "evp_crypto.hpp" EXCLUDE)
+  endif()
   install(EXPORT snitun_clientTargets NAMESPACE snitun_client::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/snitun_client)
   configure_package_config_file(cmake/snitun_clientConfig.cmake.in

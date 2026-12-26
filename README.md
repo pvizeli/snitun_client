@@ -7,8 +7,8 @@ for the client's hostname, as channels over that one connection.
 It works with any server that follows the SniTun protocol, versions 0, 1 and 2, with the
 `aes-cbc` cipher.
 
-Status: **in development, not released.** The API can still change;
-[`CHANGELOG.md`](CHANGELOG.md) lists what changed.
+Status: **0.1.0, the first release, is in preparation and not tagged yet.**
+[`CHANGELOG.md`](CHANGELOG.md) lists what changed on the way.
 
 ## Two libraries
 
@@ -43,8 +43,8 @@ int main() {
   options.host = "tunnel.example.org";
   snitun::Client client(io.get_executor(), options);
 
-  client.on_channel([](snitun::Channel channel) { return std::make_shared<Echo>(std::move(channel)); });
-  client.on_disconnect([](std::error_code ec) { /* get a new token, connect again */ });
+  client.set_on_channel([](snitun::Channel channel) { return std::make_shared<Echo>(std::move(channel)); });
+  client.set_on_disconnect([](std::error_code ec) { /* get a new token, connect again */ });
 
   snitun::Credentials credentials;  // token, AES key, IV and version from your token service
   client.connect(std::move(credentials), [](std::error_code ec) { /* empty: the tunnel is up */ });
@@ -62,7 +62,7 @@ What the library leaves to you:
 - **Pacing.** The client sends as fast as the connection takes it. The `throttling`
   value that a token service may hand out is not used.
 - **Tokens.** It takes the token, key and IV as they are and does not fetch or renew them.
-- **Reconnecting.** One `connect()` is one attempt. After `on_disconnect` you decide when
+- **Reconnecting.** One `connect()` is one attempt. After the disconnect callback you decide when
   to connect again and with which token.
 - **TLS.** A channel carries the bytes of the caller's connection, normally a TLS
   handshake for your hostname. Terminating it is your part.

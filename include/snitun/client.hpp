@@ -23,14 +23,13 @@ namespace snitun {
 struct Options {
   std::string host;
   std::uint16_t port = 443;
-  /// Resolve, connect and handshake together. Both timeouts are used as
-  /// `deadline_after` says: at most a year.
+  /// Resolve, connect and handshake together. For both timeouts a negative
+  /// value counts as none and one above a year as a year.
   std::chrono::milliseconds connect_timeout{30'000};
   /// How long `Channel::close()` may take to send what is queued.
   std::chrono::milliseconds drain_timeout{30'000};
-  /// These two are checked by `connect()`; see `Session::validate`.
-  std::size_t max_channels = 1024;
-  Budgets budgets;
+  /// The channel limit and the memory bounds. `connect()` checks them.
+  SessionConfig session;
 };
 
 class Client;
@@ -104,8 +103,8 @@ class ChannelHandler {
 /// there is no automatic reconnect. After the attempt or the connection ended,
 /// `connect()` may be called again. docs/client.md has the details.
 ///
-/// The callbacks given as `std::function` (`on_channel`, `on_disconnect`, the
-/// one of `connect`) must not throw either. Their type cannot say so, but the
+/// The callbacks given as `std::function` (`set_on_channel`,
+/// `set_on_disconnect`, the one of `connect`) must not throw either. Their type cannot say so, but the
 /// client calls them from `noexcept` code: an exception ends the program
 /// (`std::terminate`), as for `ChannelHandler`.
 class Client {
@@ -119,22 +118,25 @@ class Client {
   Client(const Client&) = delete;
   Client& operator=(const Client&) = delete;
 
-  void on_channel(Accept accept);
-  /// Called once when an established connection ends.
-  void on_disconnect(std::function<void(std::error_code)> callback);
+  /// Sets the callback that is asked for every new channel. Without one, or
+  /// with an empty one, every channel is refused.
+  void set_on_channel(Accept accept);
+  /// Sets the callback that is called once when an established connection
+  /// ends.
+  void set_on_disconnect(std::function<void(std::error_code)> callback);
   /// Starts one attempt. `done` is called once, never from inside `connect()`:
   /// with an empty code when the handshake is done, otherwise with the reason.
   /// An empty code does not say that the server accepted the client: a server
-  /// that refuses it after the handshake closes the connection, which
-  /// `on_disconnect` reports right after. docs/client.md says what that means
+  /// that refuses it after the handshake closes the connection, which the
+  /// disconnect callback reports right after. docs/client.md says what that means
   /// for the wait between attempts.
   /// While an attempt or a connection exists, another `connect()` fails with
   /// `std::errc::operation_in_progress` or `std::errc::already_connected` and
-  /// changes nothing. Unusable `Options::max_channels` or `Options::budgets`
-  /// fail with `std::errc::invalid_argument`.
+  /// changes nothing. An unusable `Options::session` fails with
+  /// `std::errc::invalid_argument`.
   void connect(Credentials credentials, std::function<void(std::error_code)> done);
   /// Ends the attempt (`done` gets `errc::stopped`) or the connection
-  /// (`on_disconnect` gets it; every channel gets `on_close` first). Output
+  /// (the disconnect callback gets it; every channel gets `on_close` first). Output
   /// that is still queued is discarded. Does nothing if there is neither.
   void stop();
   /// Applies to channels opened from now on. Empty: every caller is admitted.

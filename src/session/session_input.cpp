@@ -212,7 +212,7 @@ void Session::open_channel(const WireId& wire, const Address& remote) {
     if (!ended_) sync_writable(index);  // what a write inside on_channel could not report
     return;
   }
-  ++stats_.channels_refused;
+  ++stats_.channels_declined;
   if (!ended_ && channel.state != Channel::State::closing) begin_close(index, {});
 }
 

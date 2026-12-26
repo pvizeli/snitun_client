@@ -172,7 +172,7 @@ void Session::close(ChannelId id, std::chrono::milliseconds drain, TimePoint now
   if (channel->head == nullptr) return begin_close(id.index, {});
   leave_open(*channel);
   channel->state = Channel::State::flushing;
-  channel->drain_deadline = deadline_after(now, drain);
+  channel->drain_deadline = detail::deadline_after(now, drain);
   if (draining_++ == 0 || channel->drain_deadline < drain_min_) drain_min_ = channel->drain_deadline;
 }
 

@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
   snitun::Client client(io.get_executor(), options);
   int exit_code = 0;
 
-  client.on_channel([](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
+  client.set_on_channel([](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
     std::printf("channel from %s\n", channel.remote_address().to_string().c_str());
     return std::make_shared<Echo>(std::move(channel));  // null would refuse the channel
   });
@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
 
   // The library does not reconnect. A service would ask for a new token here
   // and call connect() again after a pause of its choosing.
-  client.on_disconnect([&](std::error_code ec) {
+  client.set_on_disconnect([&](std::error_code ec) {
     std::printf("disconnected: %s\n", ec.message().c_str());
     exit_code = ec == snitun::errc::stopped ? 0 : 1;
     signals.cancel();

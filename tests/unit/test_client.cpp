@@ -163,13 +163,13 @@ snitun::Options options_for(const Server& server) {
 struct Fixture {
   explicit Fixture(unsigned version = 1, void (*tune)(snitun::Options&) = nullptr)
       : server(io, version), client(std::make_unique<snitun::Client>(io.get_executor(), tuned(server, tune))) {
-    client->on_channel([this](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
+    client->set_on_channel([this](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
       if (refuse) return nullptr;
       handlers.push_back(std::make_shared<Echo>(std::move(channel)));
       if (accept_hook) accept_hook();
       return handlers.back();
     });
-    client->on_disconnect([this](std::error_code ec) {
+    client->set_on_disconnect([this](std::error_code ec) {
       CHECK(!events.disconnected);
       events.disconnected = ec;
       if (disconnect_hook) disconnect_hook();
@@ -273,10 +273,10 @@ TEST(refused_channel_gets_close) {
   f.server.send(f.server.codec->open4(make_id(1)));
   REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_close) == 1; }));
   CHECK(f.handlers.empty());
-  CHECK(f.client->stats().channels_refused == 1);
+  CHECK(f.client->stats().channels_declined == 1);
 
   // Without a callback every channel is refused.
-  f.client->on_channel(nullptr);
+  f.client->set_on_channel(nullptr);
   f.server.send(f.server.codec->open4(make_id(2)));
   REQUIRE(run_until(f.io, [&] { return f.server.count(peer::type_close) == 2; }));
 }
@@ -486,7 +486,7 @@ TEST(v0_tunnel_carries_data_and_sends_no_pause) {
 TEST(slow_consumer_loses_its_channel_when_the_server_keeps_sending) {
   // A server that does not act on Pause. The slow channel is closed at its
   // budget; the tunnel and the other channel go on.
-  Fixture f(1, [](snitun::Options& options) { options.budgets.channel_input_limit = 100'000; });
+  Fixture f(1, [](snitun::Options& options) { options.session.budgets.channel_input_limit = 100'000; });
   f.establish();
   Echo& slow = f.open(1);
   Echo& fast = f.open(2);
@@ -760,7 +760,7 @@ TEST(write_inside_the_accept_callback) {
   Fixture f;
   f.establish();
   auto recorder = std::make_shared<Recorder>();
-  f.client->on_channel([&](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
+  f.client->set_on_channel([&](snitun::Channel channel) -> std::shared_ptr<snitun::ChannelHandler> {
     CHECK(channel.write(Bytes(300 * 1024)));  // above the high-water mark
     CHECK(recorder->writable_calls.empty());
     return recorder;
@@ -848,7 +848,8 @@ TEST(very_long_timeouts_do_not_overflow) {
 }
 
 TEST(unusable_options_are_refused_by_connect) {
-  Fixture f(1, [](snitun::Options& options) { options.budgets.output_low = options.budgets.output_high; });
+  Fixture f(1,
+            [](snitun::Options& options) { options.session.budgets.output_low = options.session.budgets.output_high; });
   f.connect();
   REQUIRE(run_until(f.io, [&] { return f.events.connected.has_value(); }));
   CHECK(*f.events.connected == std::errc::invalid_argument);

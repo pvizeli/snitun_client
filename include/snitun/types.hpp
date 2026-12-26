@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -13,13 +12,6 @@ namespace snitun {
 
 using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
-
-/// `now + wait` for a timeout a caller configured. A negative wait counts as
-/// none and one above a year as a year, so that no value overflows the clock.
-inline TimePoint deadline_after(TimePoint now, std::chrono::milliseconds wait) noexcept {
-  constexpr std::chrono::milliseconds longest = std::chrono::hours(24 * 365);
-  return now + std::clamp(wait, std::chrono::milliseconds::zero(), longest);
-}
 
 /// Bytes that are wiped when the object is destroyed, cleared or moved from.
 /// Move-only, so a secret is never duplicated by accident.
@@ -64,7 +56,9 @@ struct Address {
 };
 
 /// Handle of a channel: a slot index and the generation of that slot. A call
-/// with a handle whose channel is gone does nothing.
+/// with a handle whose channel is gone does nothing. `index` is always below
+/// `SessionConfig::max_channels`, so a driver may use it to index its own
+/// per-channel state.
 struct ChannelId {
   std::uint32_t index = 0;
   std::uint32_t generation = 0;
@@ -88,18 +82,29 @@ struct Budgets {
   std::size_t channel_input_limit = 0;
   /// The same, summed over all channels whose consumers said stop. Beyond it
   /// the channel with the largest share is closed, until the sum fits. 0 stands
-  /// for the default, which is the default of `channel_input_limit`: one
-  /// channel alone may use the whole budget, several share it.
+  /// for the default: the default of `channel_input_limit` for the protocol
+  /// version, or the configured `channel_input_limit` if that is larger. One
+  /// channel alone may so use the whole budget, and several share it.
   std::size_t input_limit = 0;
 
   static constexpr std::size_t default_input_limit = 64 * 1024 * 1024;
   static constexpr std::size_t default_input_limit_v0 = 256 * 1024 * 1024;
 };
 
+/// What a session is built with. `Session::validate` says what is usable.
+struct SessionConfig {
+  /// Open and closing channels together; 1 to 1,048,576. The session takes its
+  /// bookkeeping for all of them when it is constructed (about 200 KiB for
+  /// 1024).
+  std::size_t max_channels = 1024;
+  Budgets budgets;
+};
+
 struct Stats {
   std::uint64_t channels_open = 0;
   std::uint64_t channels_opened = 0;
-  std::uint64_t channels_refused = 0;  ///< access list, unspecified address, limit, driver
+  std::uint64_t channels_refused = 0;   ///< by the session: access list, unspecified address, limit
+  std::uint64_t channels_declined = 0;  ///< by the driver: `on_channel` returned false
   /// Refusals that were never sent, because more callers were refused at once
   /// than the session remembers. The server keeps such a caller until its own
   /// timeout.

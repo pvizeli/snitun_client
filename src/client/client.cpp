@@ -11,6 +11,7 @@
 #include <asio/post.hpp>
 #include <asio/steady_timer.hpp>
 
+#include "../session/deadline.hpp"
 #include "snitun/evp_crypto.hpp"
 #include "snitun/session.hpp"
 #include "write_batch.hpp"
@@ -65,7 +66,7 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
 
   void start(Credentials given) {
     credentials = std::move(given);
-    connect_deadline = deadline_after(Clock::now(), impl->options.connect_timeout);
+    connect_deadline = detail::deadline_after(Clock::now(), impl->options.connect_timeout);
     arm();
     resolver.async_resolve(
         impl->options.host, std::to_string(impl->options.port),
@@ -88,9 +89,7 @@ struct Attempt final : SessionEvents, std::enable_shared_from_this<Attempt> {
   void begin_session() {
     std::error_code ignored;
     socket.set_option(asio::ip::tcp::no_delay(true), ignored);
-    SessionConfig config;
-    config.max_channels = impl->options.max_channels;
-    config.budgets = impl->options.budgets;
+    const SessionConfig& config = impl->options.session;
     session = std::make_unique<Session>(config, std::move(credentials), evp_crypto(), *this);
     session->set_access_list(impl->access);
     if (const std::error_code ec = session->start(connect_deadline)) return finish(ec);
@@ -362,9 +361,11 @@ Client::~Client() {
   if (const std::shared_ptr<Attempt> attempt = impl_->current) attempt->shutdown();
 }
 
-void Client::on_channel(Accept accept) { impl_->accept = std::move(accept); }
+void Client::set_on_channel(Accept accept) { impl_->accept = std::move(accept); }
 
-void Client::on_disconnect(std::function<void(std::error_code)> callback) { impl_->disconnect = std::move(callback); }
+void Client::set_on_disconnect(std::function<void(std::error_code)> callback) {
+  impl_->disconnect = std::move(callback);
+}
 
 void Client::connect(Credentials credentials, std::function<void(std::error_code)> done) {
   std::error_code refused;
@@ -372,9 +373,7 @@ void Client::connect(Credentials credentials, std::function<void(std::error_code
     refused = std::make_error_code(impl_->current->connected ? std::errc::already_connected
                                                              : std::errc::operation_in_progress);
   } else {
-    SessionConfig config;
-    config.max_channels = impl_->options.max_channels;
-    config.budgets = impl_->options.budgets;
+    const SessionConfig& config = impl_->options.session;
     refused = Session::validate(config);
     if (!refused) refused = Session::validate(credentials);
   }

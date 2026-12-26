@@ -16,14 +16,6 @@
 
 namespace snitun {
 
-struct SessionConfig {
-  /// Open and closing channels together; 1 to 1,048,576. The session takes its
-  /// bookkeeping for all of them when it is constructed (about 200 KiB for
-  /// 1024).
-  std::size_t max_channels = 1024;
-  Budgets budgets;
-};
-
 /// What a session reports to its driver. Callbacks run inside the session call
 /// that caused them. A callback may call `write`, `write_owned`, `want_data`,
 /// `close`, `abort`, `stop`, `set_access_list` and the const functions. It must not call `feed`,
@@ -143,8 +135,9 @@ class Session {
   /// what the consumer has to hold.
   void want_data(ChannelId id, bool wanted);
   /// Takes no more writes, sends what is queued, then closes the channel. What
-  /// is still queued after `drain` is discarded. `drain` is used as
-  /// `deadline_after` says.
+  /// is still queued after `drain` is discarded and the channel ends
+  /// with `errc::drain_timeout`. A negative `drain` counts as none, one above
+  /// a year as a year.
   void close(ChannelId id, std::chrono::milliseconds drain, TimePoint now);
   /// Discards what is queued and closes the channel.
   void abort(ChannelId id);

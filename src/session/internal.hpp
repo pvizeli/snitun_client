@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "deadline.hpp"
 #include "snitun/session.hpp"
 
 namespace snitun {

@@ -84,7 +84,8 @@ struct Outcome {
     return log == other.log && received == other.received && echoed == other.echoed && pongs == other.pongs &&
            closes == other.closes && stats.bytes_received == other.stats.bytes_received &&
            stats.channels_opened == other.stats.channels_opened &&
-           stats.channels_refused == other.stats.channels_refused && stats.channels_open == other.stats.channels_open;
+           stats.channels_refused == other.stats.channels_refused &&
+           stats.channels_declined == other.stats.channels_declined && stats.channels_open == other.stats.channels_open;
   }
 };
 

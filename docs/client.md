@@ -11,14 +11,14 @@ forwards every channel to a TCP address, with back-pressure in both directions.
 
 ```cpp
 asio::io_context io;
-snitun::Options options;                 // host, port, timeouts, limits
+snitun::Options options;                 // host, port, timeouts; options.session: limits
 options.host = "tunnel.example.org";
 snitun::Client client(io.get_executor(), options);
 
-client.on_channel([](snitun::Channel channel) {
+client.set_on_channel([](snitun::Channel channel) {
   return std::make_shared<MyHandler>(std::move(channel));   // null refuses the channel
 });
-client.on_disconnect([](std::error_code ec) { /* the connection ended */ });
+client.set_on_disconnect([](std::error_code ec) { /* the connection ended */ });
 client.connect(std::move(credentials), [](std::error_code ec) { /* up, or the reason */ });
 io.run();
 ```
@@ -57,7 +57,7 @@ destroying the client.
 | `stopped` | `stop()` was called |
 | `std::errc::operation_in_progress`, `std::errc::already_connected` | there is an attempt or a connection already; this call changed nothing |
 
-After the tunnel is up, its end is reported once through `on_disconnect`:
+After the tunnel is up, its end is reported once through the callback set with `set_on_disconnect`:
 `connection_lost`, `ping_timeout` (no answer to a ping for 90 s), `protocol_error` (the
 server sent something the protocol does not allow), `stopped`, or `crypto_failed`. Every
 channel gets its `on_close` before that.
@@ -66,11 +66,11 @@ channel gets its `on_close` before that.
 the last message of the handshake, and the server sends nothing back. A server that
 turns the client away after reading it (a wrong key, or a limit on its side) closes the
 connection. That shows as a successful `connect()` followed, some milliseconds later,
-by `on_disconnect` with `connection_lost`.
+by the disconnect callback with `connection_lost`.
 
 **The library does not reconnect.** A new connection usually needs a new token, and how
 long to wait between attempts is the service's decision. After the callback of a failed
-`connect()` or after `on_disconnect`, call `connect()` again; this is allowed from inside
+`connect()` or after the disconnect callback, call `connect()` again; this is allowed from inside
 those callbacks.
 
 For the wait between attempts, treat a disconnect soon after a successful `connect()`
@@ -132,7 +132,7 @@ must still take what arrives afterwards:
   Then the data keeps coming.
 
 The client counts what arrives for a channel after `want_data(false)` and forgets the
-count at `want_data(true)`. Two limits apply (`Options::budgets`):
+count at `want_data(true)`. Two limits apply (`Options::session.budgets`):
 
 - `channel_input_limit`, per channel: the channel is closed with `errc::channel_input_limit`.
 - `input_limit`, over all channels: the channel with the largest count is closed with
@@ -144,7 +144,8 @@ Both are 64 MiB by default. On protocol version 0 both are 256 MiB, because ther
 limit is the only thing that ends an upload its consumer cannot keep up with: the
 server cannot be told to stop, so the handler holds the whole backlog, and the upload
 fails once the backlog reaches the limit. A limit you set yourself applies on every
-version.
+version. If you set only `channel_input_limit`, the total becomes the larger of its
+default and that value, so a raised channel limit can be reached.
 
 The two defaults are equal on purpose. One slow channel alone may use the whole budget;
 several slow channels share it, so on version 0 four of them can hold 64 MiB each, or
@@ -162,7 +163,7 @@ earlier then.
 
 `Client::set_access_list()` restricts which caller addresses may open a channel: either
 only the listed networks, or all but the listed ones. A refused caller's channel is
-closed before `on_channel` is asked. A channel whose declared address is `0.0.0.0` or
+closed before your channel callback is asked. A channel whose declared address is `0.0.0.0` or
 `::` is always refused.
 
 - An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) stands for the IPv4 address it holds,

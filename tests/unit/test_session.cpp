@@ -366,7 +366,8 @@ TEST(driver_refusal_sends_close_and_no_on_close) {
   CHECK(h.frames(peer::type_close).size() == 1);
   CHECK(h.log == std::vector<std::string>{"channel 0"});
   CHECK(h.received.empty());
-  CHECK(h.session->stats().channels_refused == 1);
+  CHECK(h.session->stats().channels_declined == 1);
+  CHECK(h.session->stats().channels_refused == 0);
   CHECK(h.session->stats().channels_open == 0);
 }
 
@@ -1865,9 +1866,10 @@ TEST(very_long_drain_time_does_not_overflow) {
   h.session->write(id, peer::pattern(10));
   h.session->close(id, std::chrono::milliseconds::max(), h.now);
   CHECK(h.session->next_deadline() == h.now + 50s);  // the ping; the drain time is a year away
-  CHECK(snitun::deadline_after(h.now, std::chrono::milliseconds::max()) == h.now + std::chrono::hours(24 * 365));
-  CHECK(snitun::deadline_after(h.now, std::chrono::milliseconds::min()) == h.now);
-  CHECK(snitun::deadline_after(h.now, 5s) == h.now + 5s);
+  CHECK(snitun::detail::deadline_after(h.now, std::chrono::milliseconds::max()) ==
+        h.now + std::chrono::hours(24 * 365));
+  CHECK(snitun::detail::deadline_after(h.now, std::chrono::milliseconds::min()) == h.now);
+  CHECK(snitun::detail::deadline_after(h.now, 5s) == h.now + 5s);
 }
 
 TEST(unusable_configuration_is_refused_by_start) {
