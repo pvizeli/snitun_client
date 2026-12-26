@@ -3,8 +3,8 @@ cmake_minimum_required(VERSION 3.24)
 
 # The version is written in include/snitun/version.hpp only.
 file(STRINGS include/snitun/version.hpp _snitun_client_version
-  REGEX "^#define SNITUN_CLIENT_VERSION_STRING \"[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?\"$")
-string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?" _snitun_client_version "${_snitun_client_version}")
+  REGEX "^#define SNITUN_CLIENT_VERSION_STRING \"[1-9][0-9]*\\.[1-9][0-9]*\\.[1-9][0-9]*(\\.[1-9][0-9]*)?\"$")
+string(REGEX MATCH "[1-9][0-9]*\\.[1-9][0-9]*\\.[1-9][0-9]*(\\.[1-9][0-9]*)?" _snitun_client_version "${_snitun_client_version}")
 if(NOT _snitun_client_version)
   message(FATAL_ERROR "No version found in include/snitun/version.hpp")
 endif()
