@@ -539,6 +539,30 @@ TEST(channel_table_hash_uses_the_whole_id) {
     }
     CHECK(buckets.size() > 700);  // 2048 buckets, 1000 keys: about 790 if spread evenly
   }
+  // Every part of the ID reaches the low bits, which choose the slot: 1024
+  // IDs that differ in two neighbouring bytes only, at each position.
+  for (const std::uint64_t seed : {std::uint64_t{0}, std::uint64_t{1}, std::uint64_t{0x1234'5678'9ABC'DEF0}}) {
+    for (std::size_t position = 0; position + 1 < 16; ++position) {
+      std::set<std::uint64_t> slots;
+      for (unsigned n = 0; n < 1024; ++n) {
+        std::array<std::byte, 16> id;
+        id.fill(std::byte{0x42});
+        id[position] = static_cast<std::byte>(n & 0xFF);
+        id[position + 1] = static_cast<std::byte>(n >> 8);
+        slots.insert(snitun::hash_channel_id(id.data(), seed) & 2047);
+      }
+      CHECK(slots.size() > 760);  // about 806 if spread evenly
+    }
+    // And the high bits, should a table ever use them.
+    std::set<std::uint64_t> high;
+    for (unsigned n = 0; n < 1024; ++n) {
+      std::array<std::byte, 16> id{};
+      id[0] = static_cast<std::byte>(n & 0xFF);
+      id[1] = static_cast<std::byte>(n >> 8);
+      high.insert(snitun::hash_channel_id(id.data(), seed) >> 53);
+    }
+    CHECK(high.size() > 700);
+  }
   // The first half counts as before.
   std::array<std::byte, 16> a{};
   std::array<std::byte, 16> b{};

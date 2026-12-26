@@ -8,14 +8,29 @@
 
 namespace snitun {
 
+namespace {
+
+// The finishing steps of SplitMix64: every input bit changes every output bit
+// with a probability near one half.
+std::uint64_t mix(std::uint64_t value) noexcept {
+  value ^= value >> 30;
+  value *= 0xBF58476D1CE4E5B9ull;
+  value ^= value >> 27;
+  value *= 0x94D049BB133111EBull;
+  return value ^ (value >> 31);
+}
+
+}  // namespace
+
 std::uint64_t hash_channel_id(const std::byte* id, std::uint64_t seed) noexcept {
   std::uint64_t first;
   std::uint64_t second;
   std::memcpy(&first, id, sizeof first);
   std::memcpy(&second, id + 8, sizeof second);
-  std::uint64_t value = (first ^ seed) * 0x9E3779B97F4A7C15ull;
-  value = (value ^ (value >> 29) ^ second) * 0xBF58476D1CE4E5B9ull;
-  return value ^ (value >> 32);
+  // The table takes the low bits. A single multiplication would not do: it
+  // carries input bits upward only, so the high bytes of the ID would never
+  // reach them. Each half goes through a full mix.
+  return mix(mix(first ^ seed) ^ second);
 }
 
 Session::Session(const SessionConfig& config, Credentials credentials, const Crypto& crypto, SessionEvents& events)
