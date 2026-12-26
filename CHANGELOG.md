@@ -2,9 +2,9 @@
 
 What changed for someone who builds against the library.
 
-## 0.1.0 (in preparation, not tagged yet)
+## 2026.12.26
 
-This will be the first release. The list is against the first public state of the
+The first release. The list is against the first public state of the
 repository, for those who already build from `main`.
 
 ### Changed: you have to adapt your code

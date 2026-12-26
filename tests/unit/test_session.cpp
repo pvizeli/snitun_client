@@ -2185,9 +2185,11 @@ TEST(the_version_header_and_the_build_agree) {
   static_assert(SNITUN_CLIENT_VERSION_MAJOR == SNITUN_CLIENT_TEST_VERSION_MAJOR);
   static_assert(SNITUN_CLIENT_VERSION_MINOR == SNITUN_CLIENT_TEST_VERSION_MINOR);
   static_assert(SNITUN_CLIENT_VERSION_PATCH == SNITUN_CLIENT_TEST_VERSION_PATCH);
-  CHECK(std::string(SNITUN_CLIENT_VERSION_STRING) == std::to_string(SNITUN_CLIENT_VERSION_MAJOR) + "." +
-                                                         std::to_string(SNITUN_CLIENT_VERSION_MINOR) + "." +
-                                                         std::to_string(SNITUN_CLIENT_VERSION_PATCH));
+  static_assert(SNITUN_CLIENT_VERSION_TWEAK == SNITUN_CLIENT_TEST_VERSION_TWEAK);
+  std::string date = std::to_string(SNITUN_CLIENT_VERSION_MAJOR) + "." + std::to_string(SNITUN_CLIENT_VERSION_MINOR) +
+                     "." + std::to_string(SNITUN_CLIENT_VERSION_PATCH);
+  if constexpr (SNITUN_CLIENT_VERSION_TWEAK != 0) date += "." + std::to_string(SNITUN_CLIENT_VERSION_TWEAK);
+  CHECK(SNITUN_CLIENT_VERSION_STRING == date);
 }
 
 TEST(error_codes_have_a_category_and_text) {

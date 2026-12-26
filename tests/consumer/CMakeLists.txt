@@ -12,7 +12,7 @@ project(snitun_client_consumer LANGUAGES CXX)
 set(CONSUMER_MODE package CACHE STRING "package or subdirectory")
 
 if(CONSUMER_MODE STREQUAL "package")
-  find_package(snitun_client 0.1 CONFIG REQUIRED)
+  find_package(snitun_client 2026.12 CONFIG REQUIRED)
 elseif(CONSUMER_MODE STREQUAL "subdirectory")
   find_package(OpenSSL REQUIRED COMPONENTS Crypto)
   find_package(Threads REQUIRED)

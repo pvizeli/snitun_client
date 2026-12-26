@@ -3,8 +3,8 @@ cmake_minimum_required(VERSION 3.24)
 
 # The version is written in include/snitun/version.hpp only.
 file(STRINGS include/snitun/version.hpp _snitun_client_version
-  REGEX "^#define SNITUN_CLIENT_VERSION_STRING \"[0-9]+\\.[0-9]+\\.[0-9]+\"$")
-string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" _snitun_client_version "${_snitun_client_version}")
+  REGEX "^#define SNITUN_CLIENT_VERSION_STRING \"[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?\"$")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?" _snitun_client_version "${_snitun_client_version}")
 if(NOT _snitun_client_version)
   message(FATAL_ERROR "No version found in include/snitun/version.hpp")
 endif()
@@ -113,7 +113,7 @@ if(SNITUN_CLIENT_INSTALL)
     ${CMAKE_CURRENT_BINARY_DIR}/snitun_clientConfig.cmake
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/snitun_client)
   write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/snitun_clientConfigVersion.cmake
-    COMPATIBILITY SameMinorVersion)
+    COMPATIBILITY AnyNewerVersion)  # the version is a date
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/snitun_clientConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/snitun_clientConfigVersion.cmake

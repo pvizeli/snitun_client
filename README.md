@@ -7,8 +7,9 @@ for the client's hostname, as channels over that one connection.
 It works with any server that follows the SniTun protocol, versions 0, 1 and 2, with the
 `aes-cbc` cipher.
 
-Status: **0.1.0, the first release, is in preparation and not tagged yet.**
-[`CHANGELOG.md`](CHANGELOG.md) lists what changed on the way.
+A version is the date of its release, for example `2026.12.26`, and `2026.12.26.1` for a
+second one on that day. It says nothing about compatibility: [`CHANGELOG.md`](CHANGELOG.md)
+lists what you have to adapt.
 
 ## Two libraries
 
