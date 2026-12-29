@@ -2,6 +2,14 @@
 
 What changed for someone who builds against the library.
 
+## Unreleased
+
+### Changed: you have to adapt your code
+
+- **C++23 is required**, no longer C++20. The CMake targets ask for it (`cxx_std_23`), so a
+  target that links them is compiled as C++23 too. A build that compiles the sources itself
+  has to set the standard.
+
 ## 2026.12.26
 
 The first release. The list is against the first public state of the
