@@ -5,7 +5,7 @@ and reads no clock. A driver owns the transport and calls the session; `snitun::
 is such a driver for standalone Asio, and `src/client/client.cpp` is the example to read.
 
 To embed the session without CMake, compile `src/session/*.cpp` with `include/` on the
-include path. It needs C++20 and nothing else.
+include path. It needs C++23 and nothing else.
 
 ## The loop
 

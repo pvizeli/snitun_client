@@ -1,6 +1,6 @@
 # snitun_client
 
-A C++20 client for the [SniTun](https://github.com/NabuCasa/snitun) tunnel protocol. It
+A C++23 client for the [SniTun](https://github.com/NabuCasa/snitun) tunnel protocol. It
 connects out to a SniTun server, and the server hands it the TCP connections that arrive
 for the client's hostname, as channels over that one connection.
 
@@ -15,7 +15,7 @@ lists what you have to adapt.
 
 | Target | What it is | Needs |
 |---|---|---|
-| `snitun_client::session` | The protocol as a state machine without I/O: you feed it the bytes you received, write the bytes it hands you and tell it the time. | C++20 |
+| `snitun_client::session` | The protocol as a state machine without I/O: you feed it the bytes you received, write the bytes it hands you and tell it the time. | C++23 |
 | `snitun_client::client` | Runs a session on a TCP connection. | standalone [Asio](https://think-async.com/Asio/), libcrypto (OpenSSL 3 or AWS-LC) |
 
 - [`docs/client.md`](docs/client.md): using the client, with a complete example.
